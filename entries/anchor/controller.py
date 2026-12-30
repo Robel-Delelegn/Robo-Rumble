@@ -14,5 +14,5 @@ class Controller:
         turn = kit.face(obs, ox, oy)
         vx, vy = kit.drive_to(obs, 0.0, 0.0, 0.6)
         if math.hypot(*obs["opp_rel"]) < 0.8:
-            vx = max(vx, 0.5)  # lean into anyone who comes close
+            vx = max(vx, 0.5) if abs(turn) < 1.2 else vx  # lean into anyone who comes close
         return self.gait.step(obs, vx, vy, turn, pitch=0.0, shift=0.03)

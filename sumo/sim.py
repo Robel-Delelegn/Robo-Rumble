@@ -1,18 +1,15 @@
 """Physics and rules of one round. The same code plays, replays and verifies."""
+import copy
 import hashlib
 import json
 import math
 import platform
 from functools import lru_cache
-from pathlib import Path
 
 import mujoco
 import numpy as np
 
-from . import kit
-
-ROOT = Path(__file__).resolve().parent.parent
-GO2 = ROOT / "assets" / "unitree_go2" / "go2.xml"
+from .robot import ACTIVE, JOINT_HIGH, JOINT_LOW, ROBOT, ROOT, STAND
 
 RULES = dict(
     ring_radius=1.5,       # m
@@ -21,14 +18,23 @@ RULES = dict(
     shrink_end=50.0,       # s, the legal ring has shrunk to nothing
     down_seconds=3.0,      # s on your side or back = lost round
     down_up=0.5,           # "down" when tilted more than 60 degrees
-    start_x=0.85,          # m from the centre
-    kp=150.0, kd=1.5,      # joint gains, same for everybody
     timestep=0.002, substeps=10,   # 50 Hz control
-    body_friction=0.5,
+    speed_taper=0.2,       # the last 20% before top speed: motor torque fades to zero
 )
 CONTROL_DT = RULES["timestep"] * RULES["substeps"]
 MAX_STEPS = round(RULES["shrink_end"] / CONTROL_DT)
-assert abs(CONTROL_DT - kit.DT) < 1e-12
+
+# How a round starts: (name, sideways offset in m, heading in rad). Robot 1 gets the same
+# start turned by 180 degrees around the ring centre, so neither side has an advantage.
+STARTS = [
+    ("Face to face", 0.0, 0.0),
+    ("Offset", 0.4, 0.0),
+    ("Angled", 0.0, math.pi / 4),
+    ("Side on", 0.0, math.pi / 2),
+    ("Back to back", 0.0, math.pi),
+]
+# Small seeded changes on top, the same for both robots.
+JITTER = dict(distance=0.05, sideways=0.05, heading=0.08, joints=0.03)
 
 
 def ring_radius(t):
@@ -38,7 +44,7 @@ def ring_radius(t):
 
 
 def _robot(color, visual):
-    spec = mujoco.MjSpec.from_file(str(GO2))
+    spec = mujoco.MjSpec.from_file(str(ROOT / ROBOT.xml))
     for key in list(spec.keys):
         spec.delete(key)
     for geom in list(spec.geoms):
@@ -48,26 +54,23 @@ def _robot(color, visual):
         elif geom.classname.name == "collision":
             # The original is frictionless between bodies, which makes pushing slippery.
             geom.condim = 3
-            geom.friction[0] = RULES["body_friction"]
+            geom.friction[0] = ROBOT.body_friction
     if not visual:
         for mesh in list(spec.meshes):
             spec.delete(mesh)
-    for act in spec.actuators:
-        limit = 45.43 if act.name.endswith("calf") else 23.7
-        act.set_to_position(kp=RULES["kp"], kv=RULES["kd"])
+    for name, limit in zip(ROBOT.actuators, ROBOT.torque_nm):
+        act = spec.actuator(name)
+        act.set_to_position(kp=ROBOT.kp, kv=ROBOT.kd)
         act.ctrllimited = False
         act.forcelimited = True
         act.forcerange = [-limit, limit]
     if visual:
         for mat in spec.materials:
-            if mat.name in ("gray", "white"):
+            if mat.name in ROBOT.tint_materials:
                 mat.rgba = color
-    base = spec.body("base")
-    imu = "imu"
     for kind, name in ((mujoco.mjtSensor.mjSENS_GYRO, "gyro"),
                        (mujoco.mjtSensor.mjSENS_ACCELEROMETER, "accel")):
-        spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname=imu)
-    assert base is not None
+        spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname=ROBOT.imu_site)
     return spec
 
 
@@ -109,36 +112,50 @@ def _heading(quat):
     return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
 
+def wrap(angle):
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
 class Arena:
     """One round. Side 0 starts at -x facing +x; side 1 is the same turned by 180 degrees."""
 
     def __init__(self):
-        self.model = build_model()
+        self.model = copy.copy(build_model())     # own copy: the motor limits change with speed
         self.data = mujoco.MjData(self.model)
         m = self.model
-        self.q, self.v, self.u, self.sensor = [], [], [], []
+        self.q, self.v, self.sensor = [], [], []
+        self.jq, self.jv, self.u = [], [], []     # joint positions, speeds and motors of each robot
         for s in range(2):
-            base = m.joint(m.body(f"r{s}_base").jntadr[0])
+            base = m.joint(m.body(f"r{s}_{ROBOT.base}").jntadr[0])
             self.q.append(int(base.qposadr[0]))
             self.v.append(int(base.dofadr[0]))
-            self.u.append(int(m.actuator(f"r{s}_FL_hip").id))
+            self.jq.append(np.array([m.joint(f"r{s}_{j}").qposadr[0] for j in ROBOT.joints]))
+            self.jv.append(np.array([m.joint(f"r{s}_{j}").dofadr[0] for j in ROBOT.joints]))
+            self.u.append(np.array([m.actuator(f"r{s}_{a}").id for a in ROBOT.actuators]))
             self.sensor.append((int(m.sensor(f"r{s}_gyro").adr[0]), int(m.sensor(f"r{s}_accel").adr[0])))
+        self.all_v, self.all_u = np.concatenate(self.jv), np.concatenate(self.u)
+        self.torque = np.tile(ROBOT.torque_nm, 2)
+        self.top_speed = np.tile(ROBOT.speed_rad_s, 2)
 
-    def reset(self, seed):
+    def reset(self, seed, start=0):
         rng = np.random.default_rng(seed)
         r, d = RULES, self.data
         mujoco.mj_resetData(self.model, d)
-        x = -(r["start_x"] + rng.uniform(-0.1, 0.1))
-        y, yaw = rng.uniform(-0.2, 0.2), rng.uniform(-0.25, 0.25)
-        joints = kit.STAND + rng.uniform(-0.03, 0.03, 12)
+        _, sideways, heading = STARTS[start]
+
+        def near(value, spread):
+            return value + rng.uniform(-spread, spread)
+        x = -near(ROBOT.start_distance_m, JITTER["distance"])
+        y, yaw = near(sideways, JITTER["sideways"]), near(heading, JITTER["heading"])
+        joints = STAND + rng.uniform(-JITTER["joints"], JITTER["joints"], len(STAND))
         c, s = math.cos(yaw / 2), math.sin(yaw / 2)
         for side in range(2):
             q = self.q[side]
             turn = 1.0 if side == 0 else -1.0
-            d.qpos[q:q + 3] = turn * x, turn * y, r["ring_height"] + 0.29
+            d.qpos[q:q + 3] = turn * x, turn * y, r["ring_height"] + ROBOT.stand_height_m
             d.qpos[q + 3:q + 7] = (c, 0, 0, s) if side == 0 else (-s, 0, 0, c)
-            d.qpos[q + 7:q + 19] = joints
-            d.ctrl[self.u[side]:self.u[side] + 12] = kit.STAND
+            d.qpos[self.jq[side]] = joints
+            d.ctrl[self.u[side]] = STAND
         mujoco.mj_forward(self.model, d)
         self.steps = 0
         self.down = [0, 0]
@@ -163,7 +180,7 @@ class Arena:
 
     def observe(self, side):
         d, other = self.data, 1 - side
-        q, v = self.q[side], self.v[side]
+        v = self.v[side]
         pos, quat = self._pose(side)
         inv = np.array([quat[0], -quat[1], -quat[2], -quat[3]])
         gravity, vel = np.empty(3), np.empty(3)
@@ -176,20 +193,32 @@ class Arena:
         dx, dy = sign * float(o[0]) - pos[0], sign * float(o[1]) - pos[1]
         c, s = math.cos(yaw), math.sin(yaw)
         opp_pos, opp_quat = self._pose(other)
-        opp_yaw = kit.wrap(_heading(opp_quat) + math.pi - yaw)
+        opp_yaw = wrap(_heading(opp_quat) + math.pi - yaw)
         gyro, accel = self.sensor[side]
         return np.concatenate([
-            d.qpos[q + 7:q + 19], d.qvel[v + 6:v + 18],
+            d.qpos[self.jq[side]], d.qvel[self.jv[side]],
             d.sensordata[gyro:gyro + 3], d.sensordata[accel:accel + 3],
             gravity, vel, pos, [yaw, ring_radius(self.time)],
             [c * dx + s * dy, -s * dx + c * dy], [opp_pos[2], opp_yaw, self.up(other), self.time]])
 
-    def step(self, targets):
-        """targets[side]: 12 joint positions. Returns None, or (losing sides, reason)."""
+    def advance(self, after_substep=None):
+        """Physics for one control step. Motors weaken towards their top speed, like real
+        ones: no more torque in the direction of motion at top speed, full braking torque."""
+        d, limits = self.data, self.model.actuator_forcerange
+        for _ in range(RULES["substeps"]):
+            speed = d.qvel[self.all_v] / self.top_speed
+            limits[self.all_u, 1] = self.torque * np.clip((1 - speed) / RULES["speed_taper"], 0, 1)
+            limits[self.all_u, 0] = -self.torque * np.clip((1 + speed) / RULES["speed_taper"], 0, 1)
+            mujoco.mj_step(self.model, d)
+            if after_substep:
+                after_substep(self)
+
+    def step(self, targets, after_substep=None):
+        """targets[side]: one joint position per motor. Returns None, or (losing sides, reason)."""
         assert self.result is None
         for side in range(2):
-            self.data.ctrl[self.u[side]:self.u[side] + 12] = targets[side]
-        mujoco.mj_step(self.model, self.data, RULES["substeps"])
+            self.data.ctrl[self.u[side]] = targets[side]
+        self.advance(after_substep)
         self.steps += 1
         radius = ring_radius(self.time)
         out, floored = [], []
@@ -222,9 +251,9 @@ class Arena:
 def clean_action(action):
     """Clamp to the joint ranges, or None if the action is unusable."""
     a = np.asarray(action, dtype=np.float64)
-    if a.shape != (12,) or not np.isfinite(a).all():
+    if a.shape != STAND.shape or not np.isfinite(a).all():
         return None
-    return np.clip(a, kit.JOINT_LOW, kit.JOINT_HIGH)
+    return np.clip(a, JOINT_LOW, JOINT_HIGH)
 
 
 @lru_cache(maxsize=1)
@@ -236,8 +265,8 @@ def environment():
     info = dict(
         python=platform.python_version(), mujoco=mujoco.__version__, numpy=np.__version__,
         machine=platform.machine(), system=platform.system(), libc=" ".join(platform.libc_ver()),
-        rules=RULES, model_sha256=hashlib.sha256(buf.tobytes()).hexdigest(),
+        robot=ACTIVE, rules=RULES, starts=STARTS, jitter=JITTER, model_sha256=hashlib.sha256(buf.tobytes()).hexdigest(),
         sim_sha256=hashlib.sha256((ROOT / "sumo/sim.py").read_bytes()).hexdigest(),
-        kit_sha256=hashlib.sha256((ROOT / "sumo/kit.py").read_bytes()).hexdigest())
+        robot_sha256=hashlib.sha256((ROOT / f"robots/{ACTIVE}.json").read_bytes()).hexdigest())
     info["hash"] = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
     return info

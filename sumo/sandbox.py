@@ -1,7 +1,7 @@
 """Isolation for controllers: bubblewrap (what they can see) + systemd (how much they can use).
 
-Inside there is no network, no /proc, no home folder and no other entry. Visible, read-only:
-Python, system libraries, numpy, the kit and the controller's own files. Only /tmp is writable.
+Inside there is no network, no process list, no home folder and no other entry. Visible, read-only:
+Python, system libraries, numpy, ONNX Runtime, the kit and the controller's own files. Only /tmp is writable.
 Needs no admin rights. If it cannot be set up, nothing runs: there is no unisolated fallback.
 """
 import os
@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy
 
 HERE = Path(__file__).resolve().parent
-LIMITS = dict(memory_mb=512, processes=32, cpu_percent=100, tmp_mb=16, lifetime_s=1200)
-PACKAGES = ("numpy", "numpy.libs")
+LIMITS = dict(memory_mb=1024, processes=32, cpu_percent=100, tmp_mb=16, lifetime_s=1200)
+PACKAGES = ("numpy", "numpy.libs", "onnxruntime", "onnx", "google", "ml_dtypes", "typing_extensions.py")
 LIBS = "/usr/lib/x86_64-linux-gnu"
 PYTHON = f"/usr/bin/python3.{sys.version_info.minor}"
 STDLIB = f"/usr/lib/python3.{sys.version_info.minor}"
@@ -71,6 +71,9 @@ def command(entry_folder, seccomp_fd, worker=HERE / "worker.py", limits=True):
     for package in PACKAGES:
         if (site / package).exists():
             box += ["--ro-bind", str(site / package), f"/packages/{package}"]
+    # ONNX Runtime wants to know the processor type and core list; nothing else of /proc or /sys.
+    for info in ("/proc/cpuinfo", "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present"):
+        box += ["--ro-bind", info, info]
     for dev in ("null", "zero", "urandom"):
         box += ["--dev-bind", f"/dev/{dev}", f"/dev/{dev}"]
     box += ["--ro-bind", str(worker), "/platform/worker.py",
@@ -101,8 +104,9 @@ import os, socket, sys, ctypes
 sys.path.append(sys.argv[3])
 import numpy
 bad = []
-allowed = {"usr", "lib", "lib64", "packages", "platform", "entry", "tmp", "dev"}
+allowed = {"usr", "lib", "lib64", "packages", "platform", "entry", "tmp", "dev", "proc", "sys"}
 if set(os.listdir("/")) - allowed: bad.append("unexpected files are visible")
+if os.listdir("/proc") != ["cpuinfo"]: bad.append("processes are visible")
 try:
     socket.socket(); bad.append("sockets are possible")
 except OSError: pass

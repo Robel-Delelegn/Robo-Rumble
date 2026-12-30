@@ -1,0 +1,273 @@
+{
+ "robot": {
+  "name": "Unitree Go2",
+  "status": "placeholder until the competition robot is chosen",
+  "source": "MuJoCo Menagerie, folder unitree_go2, commit 0b8773ab17a2472e819ac366cd9f73d4df352435",
+  "total_mass_kg": 15.206408,
+  "motors": 12,
+  "position_gain_kp": 150.0,
+  "damping_gain_kd": 1.5,
+  "body_friction": 0.5,
+  "foot_friction": 0.8
+ },
+ "motors": [
+  {
+   "joint": "FL_hip_joint",
+   "low_rad": -1.0472,
+   "high_rad": 1.0472,
+   "stand_rad": 0.0,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "FL_thigh_joint",
+   "low_rad": -1.5708,
+   "high_rad": 3.4907,
+   "stand_rad": 0.9,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "FL_calf_joint",
+   "low_rad": -2.7227,
+   "high_rad": -0.83776,
+   "stand_rad": -1.8,
+   "torque_nm": 45.43,
+   "speed_rad_s": 15.7
+  },
+  {
+   "joint": "FR_hip_joint",
+   "low_rad": -1.0472,
+   "high_rad": 1.0472,
+   "stand_rad": 0.0,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "FR_thigh_joint",
+   "low_rad": -1.5708,
+   "high_rad": 3.4907,
+   "stand_rad": 0.9,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "FR_calf_joint",
+   "low_rad": -2.7227,
+   "high_rad": -0.83776,
+   "stand_rad": -1.8,
+   "torque_nm": 45.43,
+   "speed_rad_s": 15.7
+  },
+  {
+   "joint": "RL_hip_joint",
+   "low_rad": -1.0472,
+   "high_rad": 1.0472,
+   "stand_rad": 0.0,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "RL_thigh_joint",
+   "low_rad": -0.5236,
+   "high_rad": 4.5379,
+   "stand_rad": 0.9,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "RL_calf_joint",
+   "low_rad": -2.7227,
+   "high_rad": -0.83776,
+   "stand_rad": -1.8,
+   "torque_nm": 45.43,
+   "speed_rad_s": 15.7
+  },
+  {
+   "joint": "RR_hip_joint",
+   "low_rad": -1.0472,
+   "high_rad": 1.0472,
+   "stand_rad": 0.0,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "RR_thigh_joint",
+   "low_rad": -0.5236,
+   "high_rad": 4.5379,
+   "stand_rad": 0.9,
+   "torque_nm": 23.7,
+   "speed_rad_s": 30.1
+  },
+  {
+   "joint": "RR_calf_joint",
+   "low_rad": -2.7227,
+   "high_rad": -0.83776,
+   "stand_rad": -1.8,
+   "torque_nm": 45.43,
+   "speed_rad_s": 15.7
+  }
+ ],
+ "motor_model": "torque = kp * (target - angle) - kd * speed, limited to the motor's torque. In the last 20% before top speed the torque in the direction of motion fades to zero.",
+ "environment": {
+  "simulator": "MuJoCo 3.9.0",
+  "timestep_s": 0.002,
+  "control_rate_hz": 50.0,
+  "gravity_m_s2": -9.81,
+  "ring_radius_m": 1.5,
+  "ring_height_m": 0.2,
+  "shrink_start_s": 20.0,
+  "shrink_end_s": 50.0
+ },
+ "starts": {
+  "distance_from_centre_m": 0.85,
+  "positions": [
+   {
+    "name": "Face to face",
+    "sideways_m": 0.0,
+    "heading_deg": 0.0
+   },
+   {
+    "name": "Offset",
+    "sideways_m": 0.4,
+    "heading_deg": 0.0
+   },
+   {
+    "name": "Angled",
+    "sideways_m": 0.0,
+    "heading_deg": 45.0
+   },
+   {
+    "name": "Side on",
+    "sideways_m": 0.0,
+    "heading_deg": 90.0
+   },
+   {
+    "name": "Back to back",
+    "sideways_m": 0.0,
+    "heading_deg": 180.0
+   }
+  ],
+  "random_variation": {
+   "distance": 0.05,
+   "sideways": 0.05,
+   "heading": 0.08,
+   "joints": 0.03
+  },
+  "mirrored": "both robots get the same start, turned by 180 degrees"
+ },
+ "observation": [
+  {
+   "name": "joint_pos",
+   "size": 12,
+   "meaning": "joint angles, rad"
+  },
+  {
+   "name": "joint_vel",
+   "size": 12,
+   "meaning": "joint speeds, rad/s"
+  },
+  {
+   "name": "gyro",
+   "size": 3,
+   "meaning": "IMU angular velocity, body frame, rad/s"
+  },
+  {
+   "name": "accel",
+   "size": 3,
+   "meaning": "IMU accelerometer, body frame, m/s^2"
+  },
+  {
+   "name": "gravity",
+   "size": 3,
+   "meaning": "direction of down in the body frame; (0, 0, -1) when level"
+  },
+  {
+   "name": "lin_vel",
+   "size": 3,
+   "meaning": "own velocity, body frame, m/s"
+  },
+  {
+   "name": "pos",
+   "size": 3,
+   "meaning": "own body centre, ring frame, m; z is the height above the ring"
+  },
+  {
+   "name": "yaw",
+   "size": 1,
+   "meaning": "own heading, ring frame, rad"
+  },
+  {
+   "name": "ring_radius",
+   "size": 1,
+   "meaning": "current legal radius, m"
+  },
+  {
+   "name": "opp_rel",
+   "size": 2,
+   "meaning": "opponent position seen from you: ahead, left, m"
+  },
+  {
+   "name": "opp_height",
+   "size": 1,
+   "meaning": "opponent body centre above the ring, m"
+  },
+  {
+   "name": "opp_yaw",
+   "size": 1,
+   "meaning": "opponent heading minus yours, rad (pi = facing you)"
+  },
+  {
+   "name": "opp_up",
+   "size": 1,
+   "meaning": "1 = opponent upright, 0 = on its side, -1 = on its back"
+  },
+  {
+   "name": "time",
+   "size": 1,
+   "meaning": "seconds since the round started"
+  }
+ ],
+ "model": {
+  "input": "obs: float32 [1, 47]",
+  "output": "action: float32 [1, 12]",
+  "action_meaning": "target angle of each joint in rad, in motor order; clipped to the joint range",
+  "optional_memory": "state_in / state_out: float32 [1, S], S up to 4096; zero at the start of each round",
+  "runtime": "ONNX Runtime 1.32.0, processor only, one thread",
+  "operators": "standard ONNX operators only, no custom operators, no external data files"
+ },
+ "entry": {
+  "zip_contents": "exactly manifest.json and model.onnx",
+  "manifest": "{\"competitor\": \"...\", \"robot\": \"...\", \"standard\": \"...\"}, each 1 to 40 characters",
+  "max_model_mb": 50,
+  "isolation": "no network, no other files, no access to the opponent"
+ },
+ "limits": {
+  "load_s": 30.0,
+  "one_step_s": 0.1,
+  "all_steps_of_a_round_s": 30.0,
+  "misses_in_a_row_to_forfeit": 50,
+  "memory_mb": 1024,
+  "processor_percent": 100
+ },
+ "match": {
+  "rounds": 5,
+  "winner": "most rounds won",
+  "sudden_death_rounds_if_level": 3,
+  "sides": "swapped every round",
+  "loses": "body centre outside the legal ring, knocked over, or forfeit",
+  "knocked_over": "tilted more than 60 degrees for 3.0 s",
+  "draw": "both lose in the same control step"
+ },
+ "model_sha256": "3068e40d37ce5b564809a741324880524c7c9df3dbdafee29a8505460c978631",
+ "files": {
+  "sumo/robot.py": "92dd991a5fb38d97ddb9d28f4a8b3e1143b8e5ae00eb5e8f9e510bc0586b587c",
+  "sumo/sim.py": "d0a89fa3805b683cd0035232da284207f1dd884607b5fd0abc6859fa25a0cc04",
+  "sumo/match.py": "10597f16b4b5eafc02bb1573225a00745257d6d7c14b14c9a0a842837428a1df",
+  "sumo/entry.py": "3c954a26f0389673e85874d856d7bc8d8816b655498ce30ea603112995f2f594",
+  "sumo/model_worker.py": "dcaff91b5c14cf2c1e0643aff755009cd5e8558e19520849eb193377a474224b",
+  "sumo/sandbox.py": "66164b6b91e7d87d4843632707474a8dba98d508a1528f2961a1893ff8405086",
+  "robots/go2.json": "936d71a3829bfa5d3b9f08951dfa315dc1c772d1eea6ce5983619c5e3560ccea",
+  "assets/unitree_go2/go2.xml": "50adb09a4365293e2acdaf2010ae35a82b0f09fea18ae51806fef91e310ed04a"
+ }
+}

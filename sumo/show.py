@@ -31,7 +31,7 @@ def draw_ring(scene, radius, start):
 
 def pose(model, data, arena, swap):
     """Copy the robots over. Entry A is always the red robot, whichever side it is on."""
-    half = arena.q[1]
+    half = model.nq // 2
     q = arena.data.qpos
     data.qpos[:] = np.concatenate([q[half:], q[:half]]) if swap else q
     mujoco.mj_forward(model, data)
@@ -67,11 +67,16 @@ def _hud(img, replay, index, score, clock, radius, banner):
         color = tuple(int(255 * min(1, c * 1.15 + 0.1)) for c in sim.COLORS[k][:3])
         d.text((x, 29 * u), names[k], fill=color, font=big, anchor=anchor)
     d.text((w / 2, 29 * u), f"{score[0]}  :  {score[1]}", fill="white", font=big, anchor="mm")
-    d.text((w / 2, 78 * u), f"Round {index + 1}   {clock:4.1f} s   ring {radius:.2f} m",
+    d.text((w / 2, 78 * u), f"{r_title(replay, index)}   {clock:4.1f} s   ring {radius:.2f} m",
            fill="white", font=small, anchor="mm", stroke_width=1, stroke_fill=(0, 0, 0))
     if banner:
         d.rectangle([0, h - 84 * u, w, h - 28 * u], fill=(15, 17, 22, 215))
         d.text((w / 2, h - 56 * u), banner, fill="white", font=big, anchor="mm")
+
+
+def r_title(replay, index):
+    r = replay.meta["rounds"][index]
+    return "Sudden death" if r["sudden_death"] else f"Round {index + 1}, {r['start'].lower()}"
 
 
 def _banner(replay, r):

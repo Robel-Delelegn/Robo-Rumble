@@ -114,10 +114,10 @@ def cmd_check(args):
     from .entry import load_entry
     with tempfile.TemporaryDirectory() as tmp:
         e = load_entry(args.entry, Path(tmp) / "entry")
-        print(f"{e.name} by {e.author}\nSHA-256 {e.sha256}")
+        print(f"{e.name} by {e.author} ({e.kind})")
     replay, folder = play(args.entry, str(Path(__file__).resolve().parent.parent / "entries/anchor"), 0, args.out)
     print(headline(replay))
-    if any("forfeit" in r["reason"] and r["winner"] == 1 for r in replay.meta["rounds"]):
+    if any(r["forfeit"] and r["winner"] == 1 for r in replay.meta["rounds"]):
         print((folder / "log_A.txt").read_text(errors="replace")[-3000:])
         sys.exit("The entry crashed. Its output is above.")
     print("The entry loads and plays.")
@@ -125,10 +125,9 @@ def cmd_check(args):
 
 def cmd_standard(args):
     from . import standard
-    if args.action == "declare":
-        print(f"declared {standard.NAME} v{standard.declare()}")
-    s = standard.require()
-    print(f"{s['name']} matches the code. Hash {s['hash']}")
+    if args.action != "check":
+        print("wrote", standard.draft() if args.action == "draft" else standard.declare())
+    print(f"{standard.NAME} '{standard.require()['name']}' matches the code.")
 
 
 def cmd_serve(args):
@@ -172,7 +171,7 @@ def main():
     c = add("check", cmd_check, "test that an entry loads and can play")
     c.add_argument("entry")
     c = add("standard", cmd_standard, "check the published standard, or declare a new version", out=False)
-    c.add_argument("action", nargs="?", choices=["check", "declare"], default="check")
+    c.add_argument("action", nargs="?", choices=["check", "draft", "declare"], default="check")
     c = add("serve", cmd_serve, "start the web platform", out=False)
     c.add_argument("--host"), c.add_argument("--port", type=int), c.add_argument("--data")
     c = add("password", cmd_password, "set a new password for someone who forgot theirs", out=False)

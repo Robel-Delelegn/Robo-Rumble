@@ -11,5 +11,5 @@ class Controller:
             return kit.get_up(obs)
         ox, oy = kit.opponent_in_ring(obs)
         turn = kit.face(obs, ox, oy)
-        vx = 0.9 if abs(turn) < 1.0 else 0.3
+        vx = 0.9 if abs(turn) < 1.2 else 0.1
         return self.gait.step(obs, vx, 0.0, turn, pitch=0.08, shift=0.03)

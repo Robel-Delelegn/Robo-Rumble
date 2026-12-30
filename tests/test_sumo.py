@@ -10,6 +10,7 @@ import pytest
 from sumo import kit, match, sim
 from sumo.entry import EntryError, load_entry
 from sumo.env import SumoEnv
+from sumo.robot import JOINT_HIGH, JOINT_LOW, OBS_LAYOUT, OBS_SIZE, ROBOT, STAND
 
 ENTRIES = sim.ROOT / "entries"
 GOOD = "import sumokit\nclass Controller:\n def reset(self, info): self.g = sumokit.Trot()\n def act(self, obs): return self.g.step(obs, 0.8)\n"
@@ -30,12 +31,18 @@ def quiet(*_):
 
 def test_start_is_the_same_for_both_sides():
     arena = sim.Arena()
-    for seed in range(5):
-        arena.reset(seed)
+    for start in range(len(sim.STARTS)):
+        arena.reset(start + 10, start)
         a, b = arena.observe(0), arena.observe(1)
         assert np.allclose(a, b, atol=1e-9)
         o = kit.unpack(a)
-        assert o["pos"][0] < 0 and o["opp_rel"][0] > 1 and abs(abs(o["opp_yaw"]) - math.pi) < 1e-6
+        assert o["pos"][0] < 0 and abs(abs(o["opp_yaw"]) - math.pi) < 1e-6 and o["opp_up"] > 0.99
+
+
+def test_the_kit_fits_the_robot():
+    assert [(n, k) for n, k, _ in OBS_LAYOUT] == kit.OBS_LAYOUT
+    assert np.allclose(kit.JOINT_LOW, JOINT_LOW) and np.allclose(kit.JOINT_HIGH, JOINT_HIGH)
+    assert np.array_equal(kit.STAND, STAND) and kit.DT == pytest.approx(sim.CONTROL_DT)
 
 
 def test_ring_shrinks_to_nothing():
@@ -87,10 +94,29 @@ def test_bad_actions_are_rejected_and_wild_ones_clamped():
 def test_torque_limits_hold():
     arena = sim.Arena()
     arena.reset(0)
-    limit = np.tile([23.7, 23.7, 45.43], 8)
+    limit, top = np.tile(ROBOT.torque_nm, 2), np.tile(ROBOT.speed_rad_s, 2)
+    seen = []
+
+    def check(a):
+        force, speed = a.data.actuator_force[a.all_u], a.data.qvel[a.all_v]
+        assert (np.abs(force) <= limit + 1e-9).all()
+        seen.append(np.abs(speed) / top)
     for i in range(50):
-        arena.step([kit.JOINT_HIGH if i % 2 else kit.JOINT_LOW] * 2)
-        assert (np.abs(arena.data.actuator_force) <= limit + 1e-9).all()
+        arena.step([JOINT_HIGH if i // 5 % 2 else JOINT_LOW] * 2, check)
+        if arena.result:
+            break
+    assert np.max(seen) > 0.5      # it really was fast
+
+
+def test_a_motor_cannot_push_beyond_its_top_speed():
+    arena = sim.Arena()
+    arena.reset(0)
+    arena.data.qvel[arena.all_v] = arena.top_speed
+    forces = []
+    for s in range(2):
+        arena.data.ctrl[arena.u[s]] = JOINT_HIGH
+    arena.advance(lambda a: forces.append(a.data.actuator_force[a.all_u].copy()))
+    assert (forces[0] <= 1e-9).all()
 
 
 # --- entries
@@ -149,7 +175,9 @@ def test_match_replays_exactly_and_tampering_is_caught(tmp_path):
     loaded = match.Replay.load(tmp_path / "m.sumo")
     assert loaded.meta == json.loads(json.dumps(replay.meta))
     assert match.verify(loaded) == ([], [])
-    assert loaded.meta["rounds"][0]["sides"] == [0, 1] and loaded.meta["rounds"][1]["sides"] == [1, 0]
+    rounds = loaded.meta["rounds"]
+    assert len(rounds) >= 5 and [r["start_index"] for r in rounds[:5]] == [0, 1, 2, 3, 4]
+    assert [r["sides"] for r in rounds[:3]] == [[0, 1], [1, 0], [0, 1]]
 
     changed = copy.deepcopy(loaded)
     changed.actions[0][5, 0, 1] += 0.01
@@ -167,8 +195,9 @@ def test_match_replays_exactly_and_tampering_is_caught(tmp_path):
 def test_broken_controller_forfeits(tmp_path, code, word):
     bad = make(tmp_path / "bad", code)
     replay = match.play_match([bad, make(tmp_path / "ok")], 0, tmp_path / "logs", say=quiet)
-    assert replay.meta["score"] == [0, 2] and replay.meta["winner"] == 1
-    assert word in replay.meta["rounds"][0]["reason"]
+    assert replay.meta["score"] == [0, 5] and replay.meta["winner"] == 1
+    r = replay.meta["rounds"][0]
+    assert r["reason"] == "forfeit" and word in r["private_errors"][0] and r["private_errors"][1] is None
     assert match.verify(replay)[0] == []
 
 
@@ -191,12 +220,28 @@ def test_one_slow_step_holds_the_last_action(tmp_path):
     assert "hello 1" in (tmp_path / "logs" / "log_A.txt").read_text()
 
 
-def test_controller_sees_only_its_own_things(tmp_path, monkeypatch):
-    monkeypatch.setenv("MY_SECRET", "x")
-    spy = GOOD.replace("import sumokit\n", "import sumokit, os\nprint(sorted(os.environ), os.getcwd())\n")
-    match.play_match([make(tmp_path / "spy", spy), ENTRIES / "shovel"], 0, tmp_path / "logs", say=quiet)
-    log = (tmp_path / "logs" / "log_A.txt").read_text()
-    assert "PATH" in log and "MY_SECRET" not in log and str(tmp_path / "spy") not in log
+@pytest.mark.parametrize("scores, more", [
+    ([0, 0, 0], True), ([0, 0, 0, 0, 0], False), ([0, 1, 0, 1, None], True), ([0, 1, 0, 1, None, 1], False),
+    ([0, 0, 0, 1, 1], False), ([None] * 7, True), ([None] * 8, False)])
+def test_all_five_rounds_then_sudden_death(scores, more):
+    assert match._undecided([dict(winner=w) for w in scores]) == more
+
+
+def test_the_draft_standard_is_up_to_date():
+    from sumo import standard
+    name, frozen = standard.latest()
+    assert standard.require()["name"] == name
+    assert (standard.FOLDER / f"{name}.md").read_text() == standard.markdown(name, frozen)
+
+
+def test_changed_code_stops_official_matches(monkeypatch):
+    from sumo import standard
+    changed = json.loads(json.dumps(standard.current()))
+    changed["environment"]["ring_radius_m"] = 9
+    monkeypatch.setattr(standard, "current", lambda: changed)
+    with pytest.raises(standard.StandardError, match="ring_radius_m"):
+        standard.require()
+    assert standard.stamp()["official"] is False
 
 
 # --- training
@@ -209,5 +254,5 @@ def test_training_environment():
     done = False
     while not done:
         obs, reward, done, _, info = env.step(np.zeros(12))
-        assert np.isfinite(reward) and obs.shape == (kit.OBS_SIZE,)
+        assert np.isfinite(reward) and obs.shape == (OBS_SIZE,)
     assert "won" in info

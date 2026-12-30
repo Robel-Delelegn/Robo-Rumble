@@ -1,7 +1,8 @@
 """A Gymnasium environment for training a controller with reinforcement learning.
 
-Action: 12 numbers in [-1, 1], added (times `scale`) to the standing pose.
-Observation: the flat vector described by sumokit.OBS_LAYOUT.
+Action: one number per motor in [-1, 1], added (times `scale`) to the standing pose.
+A submitted model must output joint angles in rad, so put `stand + scale * clip(action)` inside it.
+Observation: the flat vector described by OBS_LAYOUT in sumo/robot.py.
 You fight an opponent that runs in this process, so only train against code you trust.
 """
 import importlib.util
@@ -13,6 +14,7 @@ import gymnasium
 import numpy as np
 
 from . import kit, sim
+from .robot import OBS_SIZE, ROBOT, STAND
 
 
 def load_controller(folder):
@@ -30,14 +32,15 @@ class SumoEnv(gymnasium.Env):
 
     def __init__(self, opponent=None, scale=0.6):
         """opponent: an entry folder, an object with reset/act, or None for one that stands still."""
-        self.observation_space = gymnasium.spaces.Box(-np.inf, np.inf, (kit.OBS_SIZE,), np.float32)
-        self.action_space = gymnasium.spaces.Box(-1.0, 1.0, (12,), np.float32)
+        self.observation_space = gymnasium.spaces.Box(-np.inf, np.inf, (OBS_SIZE,), np.float32)
+        self.action_space = gymnasium.spaces.Box(-1.0, 1.0, (ROBOT.motors,), np.float32)
         self.arena, self.scale = sim.Arena(), scale
         self.opponent = load_controller(opponent) if isinstance(opponent, (str, Path)) else opponent
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        self.arena.reset(int(self.np_random.integers(2**31)))
+        start = int(self.np_random.integers(len(sim.STARTS)))
+        self.arena.reset(int(self.np_random.integers(2**31)), start)
         self.side = int(self.np_random.integers(2))
         if self.opponent:
             self.opponent.reset(dict(round=1, score=[0, 0]))
@@ -51,14 +54,14 @@ class SumoEnv(gymnasium.Env):
         return [math.hypot(*d.qpos[q[s]:q[s] + 2]) for s in (self.side, 1 - self.side)]
 
     def step(self, action):
-        targets = [kit.STAND, kit.STAND]
-        mine = sim.clean_action(kit.STAND + self.scale * np.clip(action, -1, 1))
+        targets = [STAND, STAND]
+        mine = sim.clean_action(STAND + self.scale * np.clip(action, -1, 1))
         if mine is None:
-            raise ValueError("action must be 12 finite numbers")
+            raise ValueError("action must be one finite number per motor")
         targets[self.side] = mine
         if self.opponent:
             theirs = sim.clean_action(self.opponent.act(kit.unpack(self.arena.observe(1 - self.side))))
-            targets[1 - self.side] = kit.STAND if theirs is None else theirs
+            targets[1 - self.side] = STAND if theirs is None else theirs
         me, them = self._radii()
         result = self.arena.step(targets)
         me2, them2 = self._radii()

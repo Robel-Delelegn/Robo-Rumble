@@ -1,4 +1,7 @@
-"""Loading entries: a folder or ZIP with manifest.json and controller.py."""
+"""Loading entries: a folder or ZIP.
+
+Submitted entries hold a model: manifest.json and model.onnx, nothing else.
+Local sparring robots hold Python code: manifest.json and controller.py. They cannot be submitted."""
 import hashlib
 import json
 import stat
@@ -9,6 +12,8 @@ from pathlib import Path, PurePosixPath
 
 MAX_FILES = 200
 MAX_BYTES = 100 * 1024 * 1024
+MAX_MODEL = 50 * 1024 * 1024
+MODEL_FILES = ("manifest.json", "model.onnx")
 
 
 class EntryError(Exception):
@@ -22,6 +27,7 @@ class Entry:
     sha256: str
     folder: Path      # private copy that the controller runs from
     source: str
+    kind: str         # "model" or "python"
 
 
 def _safe_name(name):
@@ -100,6 +106,11 @@ def digest(files):
     return h.hexdigest()
 
 
+def standard_name():
+    from . import standard
+    return standard.latest()[0]
+
+
 def _text(manifest, key, default=None):
     v = manifest.get(key, default)
     if not isinstance(v, str) or not v.strip() or len(v) > 40 or not v.isprintable():
@@ -107,7 +118,7 @@ def _text(manifest, key, default=None):
     return v.strip()
 
 
-def load_entry(source, workdir):
+def load_entry(source, workdir, models_only=False):
     """Read, check and copy an entry into workdir. The original is never run or changed."""
     source = Path(source).expanduser()
     if source.is_dir():
@@ -118,16 +129,29 @@ def load_entry(source, workdir):
         raise EntryError(f"{source} does not exist")
     if len(files) > MAX_FILES:
         raise EntryError(f"more than {MAX_FILES} files")
-    for needed in ("manifest.json", "controller.py"):
+    kind = "python" if PurePosixPath("controller.py") in files and not models_only else "model"
+    for needed in MODEL_FILES if kind == "model" else ("manifest.json", "controller.py"):
         if PurePosixPath(needed) not in files:
             raise EntryError(f"{needed} is missing")
+    if kind == "model":
+        extra = sorted(str(p) for p in files if str(p) not in MODEL_FILES)
+        if extra:
+            raise EntryError(f"only manifest.json and model.onnx are allowed, but there is also {extra[0][:80]!r}")
+        if len(files[PurePosixPath("model.onnx")]) > MAX_MODEL:
+            raise EntryError(f"model.onnx is larger than {MAX_MODEL >> 20} MB")
     try:
         manifest = json.loads(files[PurePosixPath("manifest.json")])
     except (ValueError, RecursionError):
         raise EntryError("manifest.json is not valid JSON") from None
     if not isinstance(manifest, dict):
         raise EntryError("manifest.json must be a JSON object")
-    name, author = _text(manifest, "name"), _text(manifest, "author", "unknown")
+    if kind == "model":
+        name, author = _text(manifest, "robot"), _text(manifest, "competitor")
+        if _text(manifest, "standard") != standard_name():
+            raise EntryError(f'manifest.json says "standard": {manifest["standard"]!r}, but this competition '
+                             f"uses {standard_name()!r}")
+    else:
+        name, author = _text(manifest, "name"), _text(manifest, "author", "unknown")
     folder = Path(workdir)
     folder.mkdir(parents=True)
     try:
@@ -137,4 +161,4 @@ def load_entry(source, workdir):
             target.write_bytes(blob)
     except OSError as e:
         raise EntryError(f"cannot unpack entry: {e}") from None
-    return Entry(name, author, digest(files), folder, str(source))
+    return Entry(name, author, digest(files), folder, str(source), kind)

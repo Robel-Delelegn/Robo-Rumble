@@ -5,7 +5,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #08090b; col
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #hud { pointer-events: none; }
 #lobby { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-  padding-bottom: 9vh; text-align: center; background: linear-gradient(transparent 35%, rgb(8 9 11 / .88)); }
+  padding-bottom: 9vh; text-align: center; background: linear-gradient(rgb(7 8 10 / .15) 25%, rgb(7 8 10 / .86) 52%); }
 #lobby[hidden] { display: none; }
 .event { margin: 0; font-size: 26px; color: #c9ccd2; }
 #names { display: grid; grid-template-columns: 1fr auto 1fr; gap: .2em 40px; align-items: baseline; width: min(1500px, 94vw); margin: 0 0 28px; }
@@ -19,6 +19,9 @@ button:hover { background: #2c313b; } button:focus-visible { outline: 3px solid 
 button:disabled { opacity: .55; cursor: default; }
 #start { font-size: 34px; font-weight: 700; padding: 12px 64px; background: #f2f3f5; color: #0b0c0f; border: 0; }
 #start:hover:enabled { background: #ffd35c; }
+#lines { list-style: none; margin: 18px 0 0; padding: 0; font-size: 24px; line-height: 1.5; max-width: min(1300px, 92vw); }
+#lines li { overflow-wrap: anywhere; } #lines li::before { content: "\2713"; color: #6fdc8c; font-weight: 700; margin-right: .5em; }
+#lines li.bad { color: #ffb3a8; } #lines li.bad::before { content: "\2717"; color: #ff7a66; }
 #note { min-height: 1.4em; margin: 16px 0 0; color: #c9ccd2; }
 #bar { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
   font-size: 17px; transition: opacity .3s; }

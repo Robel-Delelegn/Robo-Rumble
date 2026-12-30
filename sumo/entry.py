@@ -25,7 +25,7 @@ FIELDS = dict(
     description=(False, 200, "one or two sentences about the robot"),
 )
 RED, BLUE = "#c8210f", "#0f4fc8"      # used when an entry names no colour
-ALIKE = 0.13                          # colours closer than this (in OKLab) are hard to tell apart
+ALIKE = 0.20                          # colours closer than this (in OKLab) are hard to tell apart
 SKIP = ("__pycache__", ".git", ".venv", "__MACOSX", ".DS_Store")
 
 
@@ -225,6 +225,13 @@ def _lab(color):
     return (0.2105 * l + 0.7936 * m - 0.0041 * s, 1.9780 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s)
 
 
+def color_word(color):
+    """The nearest everyday word for a colour."""
+    words = dict(red="#c81e14", orange="#e8790c", yellow="#e6c81e", green="#2a9a3c", turquoise="#1fb5ad", blue="#0f4fc8",
+                 purple="#7a2fc0", pink="#e85aa8", brown="#7a4a22", black="#111111", grey="#808080", white="#f5f5f5")
+    return min(words, key=lambda w: math.dist(_lab(words[w]), _lab(color)))
+
+
 def bright(color):
     """The same colour, light enough to read on the dark scoreboard."""
     v = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
@@ -246,5 +253,5 @@ def labels(a, b):
     if math.dist(_lab(out[0]["color"]), _lab(out[1]["color"])) < ALIKE:      # the first keeps its colour
         out[1]["color"] = max((RED, BLUE, "#e0a800"), key=lambda c: math.dist(_lab(out[0]["color"]), _lab(c)))
     for x in out:
-        x["text_color"] = bright(x["color"])
+        x["text_color"], x["color_word"] = bright(x["color"]), color_word(x["color"])
     return out

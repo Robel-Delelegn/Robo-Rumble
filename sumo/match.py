@@ -6,6 +6,7 @@ import io
 import json
 import os
 import resource
+import secrets
 import signal
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from .entry import labels, load_entry
 from .robot import COMMAND, HOLD, ROBOT, clean_command
 
 START_LIMIT = 60.0     # s from starting the program to its first /lowcmd
+HALF_LIMIT = 10.0      # s to add the second connection, once one of /lowstate and /lowcmd is there
 FIRST_LIMIT = 10.0     # s for the first /lowcmd of a round
 STEP_LIMIT = 0.1       # s for every other /lowcmd
 MAX_MISSES = 50        # misses in a row = out of the match
@@ -35,6 +37,18 @@ class Crash(Exception):
     """The program is out of the match; the message is for its owner."""
 
 
+class NotConnected(Exception):
+    """The match cannot start. reasons: (entry number or None, words) pairs."""
+
+    def __init__(self, reasons):
+        self.reasons = reasons
+        super().__init__("; ".join(text for _, text in reasons))
+
+
+class Disturbed(Exception):
+    """Something from outside got into the match, so its result would not count."""
+
+
 def _own_process():
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # stop when the match runner stops, however that happens
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -46,10 +60,12 @@ class Program:
 
     def __init__(self, entry, domain, log_path, home):
         self.log_path = Path(log_path)
-        self.link = ros.Link(domain)
+        self.link, self.domain, self.mark = ros.Link(domain), domain, secrets.token_hex(16)
         paths = [p for p in os.environ.get("PYTHONPATH", "").split(":") if p and Path(p) != sim.ROOT]
         env = dict(os.environ, ROS_DOMAIN_ID=str(domain), ROS_LOG_DIR=str(home), PYTHONPATH=":".join(paths),
-                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", CUDA_VISIBLE_DEVICES="")
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", CUDA_VISIBLE_DEVICES="",
+                   ROS_PYTHON_CHECK_FIELDS="1",         # without it, a NumPy number in a message silently becomes 0
+                   **{ros.MARK: self.mark})
         command = [sys.executable, str(entry.program)] if entry.program.suffix == ".py" else [str(entry.program)]
         try:
             with open(self.log_path, "wb") as log:
@@ -69,18 +85,46 @@ class Program:
             raise Crash("the program stopped" + (f": {printed[-1][:300]}" if printed else " without printing anything"))
 
     def connect(self):
-        """Wait until the program has made its publisher and subscriptions."""
-        link, steady, seen = self.link, 0, None
+        """Wait until the program has its publisher and subscriptions, and nobody else is in its ROS domain."""
+        link, steady, seen, half, looked = self.link, 0, None, None, self.started
         while steady < 10:
             self.check_alive()
-            if time.monotonic() - self.started > START_LIMIT:
-                raise Crash(f"no publisher for {ros.COMMAND_TOPIC} (unitree_go/msg/LowCmd, default reliable QoS) "
-                            f"after {START_LIMIT:.0f} s")
-            now = (link.connected(), link.look())
-            steady = steady + 1 if now == seen and now[0] else 0
-            seen = now
+            now, missing = time.monotonic(), link.missing()
+            if link.look() or link.senders():
+                half = half or now
+            if missing and (now - self.started > START_LIMIT or (half and now - half > HALF_LIMIT)):
+                self.check_domain()
+                raise Crash(missing)
+            state = (missing, link.look(), link.senders())
+            steady = steady + 1 if state == seen and not missing else 0
+            if missing and now - looked > 1:    # no need to wait a minute for a program in the wrong domain
+                looked = now
+                self.check_domain()
+            seen = state
             link._spin(0.02)
             time.sleep(0.02)
+        self.check_domain()
+        self.check_sender()
+
+    def check_domain(self):
+        """The program must be in its robot's ROS domain and nowhere else."""
+        wrong = ros.domains_of(ros.marked(self.mark)) - {self.domain}
+        if wrong:
+            raise Crash(f"it chose ROS domain {min(wrong)} by itself, so it cannot reach its robot. "
+                        "Remove ROS_DOMAIN_ID and domain_id from your code; the match sets the domain")
+
+    def check_sender(self):
+        """Exactly one publisher may steer the robot, and it must be the entry's own."""
+        n = self.link.senders()
+        if n == 1:
+            return
+        others = ros.strangers(self.domain, [os.getpid(), *ros.marked(self.mark)])
+        if others:
+            raise Disturbed(f"another program joined this robot's ROS domain ({self.domain}): {others[0]}. Stop it and start again")
+        if n > 1:
+            raise Crash(f"it has {n} publishers for {ros.COMMAND_TOPIC}. Create only one")
+        self.check_alive()
+        raise Crash(f"its publisher for {ros.COMMAND_TOPIC} is gone")
 
     def new_round(self, arena, side, seed, eyes):
         self.link.look()
@@ -91,6 +135,8 @@ class Program:
 
     def send(self):
         self.check_alive()
+        if self.link.senders() != 1:
+            self.check_sender()
         self.link.send(self.senses.read(), self.arena.time)
 
     def answer(self, limit=None):
@@ -116,8 +162,8 @@ class Program:
         self.send()
         _, missed = self.answer(max(1.0, START_LIMIT - (time.monotonic() - self.started)))
         if missed:
-            raise Crash(f"no valid {ros.COMMAND_TOPIC} within {START_LIMIT:.0f} s of starting"
-                        + ("" if self.link.listening else "; it does not listen to any topic"))
+            raise Crash(f"it got /lowstate but sent no valid {ros.COMMAND_TOPIC} back. Publish one in the callback of "
+                        "/lowstate, with a number (not NaN) in every field of motors 0 to 11")
 
     def close(self):
         if self.proc is not None:
@@ -129,6 +175,11 @@ class Program:
                 try:
                     self.proc.wait(wait)
                 except subprocess.TimeoutExpired:
+                    pass
+            for pid in ros.marked(self.mark):           # also what it detached from itself
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
                     pass
         self.link.close()
 
@@ -203,10 +254,12 @@ def _match_winner(rounds):
     return None if a == b else int(b > a)
 
 
-def play_match(sources, seed=0, log_dir=None, say=print, on_round=None, before=None):
-    """Play all rounds, plus sudden death if level. sources: two entries, folders or ZIPs. Returns a Replay.
+def play_match(sources, seed=0, log_dir=None, say=print, on_round=None, before=None, connected=None):
+    """Play all rounds, plus sudden death if level. sources: two entries, folders or ZIPs: the first one drives
+    robot 1, the second one robot 2. Returns a Replay. Raises NotConnected if the match cannot start.
 
-    before(): called when both programs are ready. on_round(replay so far, index): after every round."""
+    connected(k, line, ok): the result of the connection check of entry k.
+    before(): called when both programs are connected. on_round(replay so far, index): after every round."""
     ros.require()
     domains = ros.Domains()
     with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
@@ -228,16 +281,29 @@ def play_match(sources, seed=0, log_dir=None, say=print, on_round=None, before=N
             for k in (0, 1):
                 (tmp / f"home{k}").mkdir()
                 programs.append(Program(entries[k], domains.pair[k], log_dir / f"log_{'AB'[k]}.txt", tmp / f"home{k}"))
-            arena, eyes = sim.Arena(), None
+            arena, eyes, failed = sim.Arena(), None, []
             for k in (0, 1):
+                who = f"Robot {k + 1} ({shown[k]['color_word']}): {shown[k]['name']} by {shown[k]['competitor']}"
                 try:
                     programs[k].connect()
                     if eyes is None and "/frontvideostream" in programs[k].link.listening:
                         eyes = sensors.Eyes()
                     arena.reset(0, 0)
-                    programs[k].practice(arena, eyes)
-                except Crash as e:
-                    dead[k] = str(e)
+                    programs[k].practice(arena, eyes)       # a command makes it to this robot
+                    line = f"{who}: connected"
+                except (Crash, Disturbed) as e:
+                    if isinstance(e, Disturbed):
+                        try:
+                            programs[1 - k].check_domain()
+                        except Crash:
+                            e = "the other entry sends commands to this robot"
+                    line = f"{who}: NOT connected. {str(e)[:1].upper()}{str(e)[1:]}"
+                    failed.append((k, line))
+                say(line)
+                if connected:
+                    connected(k, line, not failed or failed[-1][0] != k)
+            if failed:
+                raise NotConnected(failed)
             if before:
                 before()
             while _undecided(rounds):
@@ -350,8 +416,6 @@ def inspect(source, log_path=None):
         notes.append(f"{missed} of {len(times)} commands were missing, invalid or too late")
     if off:
         notes.append(f"{off} commands switched every motor off: set mode = 1 and kp, kd or tau for motors 0 to 11")
-    if "/lowstate" not in listening:
-        notes.append("it does not listen to /lowstate, so it only gets a new command in when another topic is new")
     if info["ms_typical"] / 1000 * sim.MAX_STEPS > ROUND_BUDGET:
         notes.append(f"too slow: it would use up the {ROUND_BUDGET:.0f} s of answering time in a long round")
     return info, notes

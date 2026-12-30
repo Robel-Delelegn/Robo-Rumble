@@ -1,7 +1,6 @@
 """Command line: ./play <command>. See README.md."""
 import argparse
 import datetime
-import itertools
 import os
 import re
 import secrets
@@ -16,14 +15,6 @@ def slug(text):
 def new_folder(out, a, b):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     return Path(out) / f"{stamp}_{slug(a)}_vs_{slug(b)}"
-
-
-def play(a, b, seed, out, say=print):
-    from .match import play_match
-    folder = new_folder(out, Path(a).stem, Path(b).stem)
-    replay = play_match([a, b], seed, folder, say)
-    replay.save(folder / "match.sumo")
-    return replay, folder
 
 
 def headline(replay):
@@ -82,62 +73,27 @@ def cmd_pack(args):
 
 def cmd_fight(args):
     from . import standard
+    from .match import Disturbed, NotConnected
     from .window import Show
     print(f"{standard.NAME} {standard.require()['name']}")
-    if not all([check(p) for p in (args.a, args.b)]):
-        sys.exit("The fight did not start: fix the file marked NOT OK.")
     seed = secrets.randbelow(2**31) if args.seed is None else args.seed
     folder = new_folder(args.out, Path(args.a).stem, Path(args.b).stem)
     show = Show()
-    replay = show.fight([args.a, args.b], seed, folder, window=not args.no_window)
-    if replay is None:
-        sys.exit("The window was closed before the fight started.")
-    print(headline(replay))
-    print(f"replay: {folder / 'match.sumo'}")
-    if args.video:
-        print("making the video ...")
-        print(f"video:  {show.video(folder / 'match.mp4')}")
-    show.close()
-
-
-def cmd_match(args):
-    replay, folder = play(args.a, args.b, args.seed, args.out)
-    print(headline(replay))
-    print(f"replay: {folder / 'match.sumo'}")
-
-
-def _job(job):
-    replay, folder = play(*job, say=lambda *_: None)
-    return job, replay.meta, headline(replay), str(folder)
-
-
-def cmd_tournament(args):
-    from concurrent.futures import ProcessPoolExecutor
-    if len(args.entries) < 2:
-        sys.exit("A tournament needs at least two entries.")
-    out = Path(args.out) / ("tournament_" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
-    jobs = []
-    for n, (i, j) in enumerate(itertools.combinations(range(len(args.entries)), 2)):
-        for k in range(args.matches):
-            pair = (args.entries[i], args.entries[j])
-            jobs.append((*(pair if k % 2 == 0 else pair[::-1]), args.seed + 1000 * n + k, out))
-    table = {e: dict(points=0, won=0, drawn=0, lost=0, rounds=0) for e in args.entries}
-    print(f"{len(jobs)} matches, {args.jobs} at a time")
-    with ProcessPoolExecutor(args.jobs) as pool:
-        for (a, b, seed, _), meta, line, folder in pool.map(_job, jobs):
-            print(f"{line}   (seed {seed}, {Path(folder).name})")
-            for k, e in enumerate((a, b)):
-                row = table[e]
-                row["rounds"] += meta["score"][k] - meta["score"][1 - k]
-                key = "drawn" if meta["winner"] is None else "won" if meta["winner"] == k else "lost"
-                row[key] += 1
-                row["points"] += {"won": 3, "drawn": 1, "lost": 0}[key]
-    lines = [f"{'entry':32}{'points':>7}{'won':>5}{'drawn':>6}{'lost':>5}{'rounds +/-':>11}"]
-    for e, r in sorted(table.items(), key=lambda x: (-x[1]["points"], -x[1]["rounds"])):
-        lines.append(f"{e[-31:]:32}{r['points']:7}{r['won']:5}{r['drawn']:6}{r['lost']:5}{r['rounds']:+11}")
-    print("\n" + "\n".join(lines))
-    (out / "standings.txt").write_text("\n".join(lines) + "\n")
-    print(f"\nreplays and standings: {out}")
+    try:
+        replay = show.fight([args.a, args.b], seed, folder, window=not args.no_window)
+        if replay is None:
+            sys.exit("The window was closed before the match started.")
+        print(headline(replay))
+        print(f"replay: {folder / 'match.sumo'}")
+        if args.video:
+            print("making the video ...")
+            print(f"video:  {show.video(folder / 'match.mp4')}")
+    except NotConnected:            # the lines above say why
+        sys.exit(f"The match did not start. What the programs printed: {folder}/log_A.txt (robot 1), log_B.txt (robot 2)")
+    except Disturbed as e:
+        sys.exit(f"The match was stopped and does not count: {e}")
+    finally:
+        show.close()
 
 
 def cmd_verify(args):
@@ -190,8 +146,8 @@ def main():
             c.add_argument("--out", default="matches", help="folder for results")
         return c
 
-    c = add("fight", cmd_fight, "the competition: two entries, five rounds, in a window", True)
-    c.add_argument("a", help="first entry, a folder or ZIP"), c.add_argument("b", help="second entry")
+    c = add("fight", cmd_fight, "the match: robot 1 against robot 2, five rounds, in a window", True)
+    c.add_argument("a", help="the entry for robot 1, a folder or ZIP"), c.add_argument("b", help="the entry for robot 2")
     c.add_argument("--seed", type=int, help="repeat the same small start variations (default: random)")
     c.add_argument("--video", action="store_true", help="also save an MP4")
     c.add_argument("--no-window", action="store_true", help="only compute the result")
@@ -205,17 +161,9 @@ def main():
     c.add_argument("replay"), c.add_argument("--out")
     c = add("verify", cmd_verify, "compute saved fights again and compare the results")
     c.add_argument("replays", nargs="+")
-    c = add("match", cmd_match, "a quick match without a window", True)
-    c.add_argument("a"), c.add_argument("b")
-    c.add_argument("--seed", type=int, default=0)
-    c = add("tournament", cmd_tournament, "everyone against everyone, without a window", True)
-    c.add_argument("entries", nargs="+", help="folders or ZIPs")
-    c.add_argument("--matches", type=int, default=2, help="matches per pair")
-    c.add_argument("--seed", type=int, default=0)
-    c.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 4)))
-    c = add("standard", cmd_standard, "check that the code still matches the published standard")
+    c = sub.add_parser("standard")                                # for whoever changes the platform
+    c.set_defaults(fn=cmd_standard)
     c.add_argument("action", nargs="?", choices=["check", "update", "declare"], default="check")
-    c = add("test", None, "run the tests; further words go to pytest")
     if sys.argv[1:2] == ["test"]:
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"      # ROS 2 brings plugins that need more packages
         import pytest

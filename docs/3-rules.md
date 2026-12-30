@@ -35,8 +35,10 @@ The same goes for the very rare case that the physics breaks down.
 
 ## If a program fails
 
-If your program crashes, does not start in time, misses 50 commands in a row or uses up its thinking time, you lose that round **and
-all rounds after it**. It is not restarted. If both fail, those rounds are draws.
+Before Start, the match checks both programs. If one is not connected, **the match does not start** and the window says which one and why.
+
+If your program crashes during the match, misses 50 commands in a row, uses up its thinking time or adds a second publisher for `/lowcmd`, you lose that round
+**and all rounds after it**. It is not restarted. If both fail, those rounds are draws.
 
 ## Not allowed
 

@@ -1,0 +1,5 @@
+standard: rc2
+robot_name: Model
+competitor: Example
+program: main.py
+description: "Shows how to load a model file. It only stands; it can't fight."

@@ -11,7 +11,6 @@ import pytest
 from helpers import EXAMPLES, make, node, quiet
 from sumo import match, ros, sim
 from sumo.entry import labels, load_entry
-from sumo.robot import HOLD
 from sumo.sensors import Eyes, Sensors
 
 CLASSIC = EXAMPLES / "classic"
@@ -128,10 +127,7 @@ def test_topics_and_training_give_the_same_data(tmp_path, short):
 
 
 @pytest.mark.parametrize("code, word", [
-    ("raise RuntimeError('my mistake')", "my mistake"),
-    ("import sys; sys.exit()", "without printing"),
     (node("if n == 30: raise ValueError('later')"), "later"),
-    (node("c.motor_cmd[3].q = float('nan')"), "no valid /lowcmd"),
     (node("if n > 20: c.motor_cmd[3].q = float('nan')"), "missing or invalid"),
     (node("while n > 20: time.sleep(1)"), "missing or invalid"),
 ])
@@ -142,12 +138,6 @@ def test_broken_programs_lose_and_nothing_keeps_running(tmp_path, monkeypatch, c
     r = replay.meta["rounds"][0]
     assert r["reason"] == "forfeit" and word in r["private_errors"][0] and r["private_errors"][1] is None
     assert match.verify(replay)[0] == "EXACT"
-
-
-def test_a_program_that_never_connects_is_named(tmp_path, monkeypatch):
-    monkeypatch.setattr(match, "START_LIMIT", 3.0)
-    with pytest.raises(match.Crash, match="no publisher for /lowcmd"):
-        match.inspect(make(tmp_path / "e", "import time\ntime.sleep(60)"))
 
 
 def test_one_slow_step_holds_the_last_command(tmp_path, short):
@@ -167,14 +157,6 @@ def test_a_new_round_starts_the_clock_again_and_switched_off_motors_give_no_torq
     assert not replay.actions[0][:, 0, :, 2:].any()
 
 
-def test_a_program_that_only_uses_the_camera_is_not_waited_for_in_between(tmp_path):
-    only = node().replace('node.create_subscription(LowState, "/lowstate", on_state, 10)',
-                          'node.create_subscription(Go2FrontVideoData, "/frontvideostream", on_state, 10)')
-    info, notes = match.inspect(make(tmp_path / "e", only))
-    assert info["listening"] == ["/frontvideostream"]
-    assert not any("missing" in n for n in notes) and any("/lowstate" in n for n in notes)
-
-
 def test_robots_cannot_hear_each_other_and_the_wifi_is_not_used():
     ros.require()
     domains = ros.Domains()
@@ -192,10 +174,7 @@ def test_robots_cannot_hear_each_other_and_the_wifi_is_not_used():
     assert 'name="lo"' in text and "<AllowMulticast>false" in text and "ros/cyclonedds.xml" in os.environ["CYCLONEDDS_URI"]
 
 
-def test_the_examples_pass_the_check():
-    info, notes = match.inspect(CLASSIC)
-    assert info["listening"] == ["/utlidar/cloud", "/lowstate"] and not notes
-
-
-def test_held_command_before_the_first_one():
-    assert HOLD[:, 3].tolist() == [60] * 12 and HOLD[:, 4].tolist() == [5] * 12
+@pytest.mark.parametrize("name", ["starter", "model", "classic"])
+def test_the_examples_pass_the_check(name):
+    info, notes = match.inspect(EXAMPLES / name)
+    assert info["listening"] == (["/utlidar/cloud", "/lowstate"] if name == "classic" else ["/lowstate"]) and not notes

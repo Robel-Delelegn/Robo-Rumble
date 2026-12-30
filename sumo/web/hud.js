@@ -37,8 +37,10 @@ export class Hud {
     g.fillStyle = this.color(0); g.fillRect(mid - half, y + h - 6, half - 120, 6);
     g.fillStyle = this.color(1); g.fillRect(mid + 120, y + h - 6, half - 120, 6);
     const room = half - 120 - 118;
-    this.text(n[0], mid - half + 26, y + 40, 46, { align: 'left', width: room });
-    this.text(n[1], mid + half - 26, y + 40, 46, { align: 'right', width: room });
+    for (const [k, x, align] of [[0, mid - half + 26, 'left'], [1, mid + half - 26, 'right']]) {
+      this.text(n[k], x, y + 30, 42, { align, width: room });
+      this.text(this.info.people[k], x, y + 62, 22, { align, width: room, color: SOFT, weight: 500 });
+    }
     this.text(String(s.score[0]), mid - 156, y + 41, 64, { color: this.color(0) });
     this.text(String(s.score[1]), mid + 156, y + 41, 64, { color: this.color(1) });
     const left = Math.max(0, this.info.limit - s.seconds), whole = Math.ceil(left - 1e-6);

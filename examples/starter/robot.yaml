@@ -1,0 +1,4 @@
+standard: rc2
+robot_name: Starter
+competitor: Example
+program: main.py

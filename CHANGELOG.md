@@ -7,6 +7,7 @@
 - The output is the robot's real motor command (`q`, `dq`, `tau`, `kp`, `kd`) in Unitree's motor order.
 - Rounds last up to 2 minutes, the ring no longer shrinks, and the robot nearer the centre wins when time runs out.
 - The arena has four walls.
+- Before Start, the match checks that every program is connected to its own robot and to no other.
 
 ## rc1 (superseded)
 

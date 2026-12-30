@@ -38,11 +38,16 @@ def find_chrome():
     return None
 
 
+class Closed(Exception):
+    """The window was closed before Start."""
+
+
 class Show:
     def __init__(self):
         self.key = secrets.token_urlsafe(16)
         self.rounds, self.sounds, self.ready = {}, {}, threading.Condition()
         self.info, self.error, self.scene = {}, None, None
+        self.lines, self.connected = [], False      # the connection check, one line per robot
         self.started, self.seen, self.ffmpeg, self.next_frame = threading.Event(), 0.0, None, 0
         self.frames_done = threading.Event()
         show = self
@@ -101,8 +106,9 @@ class Show:
                 return send(200, json.dumps(self.info).encode(), "application/json")
             if what == "opening":
                 return send(200, recording.opening(match.round_seed(self.info["seed"], 0)), zipped=True)
-            if what == "ping":
-                return send(200)
+            if what == "status":
+                return send(200, json.dumps(dict(lines=self.lines, ready=self.connected, error=self.error)).encode(),
+                            "application/json")
             if what == "scene":
                 if self.scene is None:
                     self.scene = recording.scene()
@@ -207,24 +213,38 @@ class Show:
     # --- the three uses
 
     def fight(self, sources, seed, folder, window=True):
-        """Open the window, wait for Start, play. Returns the replay, or None without a start."""
+        """Open the window, connect both programs, wait for Start, play. Returns the replay, or None if the
+        window was closed before."""
         with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
             shown = labels(*(load_entry(s, Path(tmp) / str(k)) for k, s in enumerate(sources)))
         self.describe(shown, seed, "fight")
         self.sounds["intro.wav"] = sound.intro_track(INTRO)
         if window:
             self.open()
-            while not self.started.wait(0.2):
+
+        def connected(k, line, ok):
+            self.lines = [*self.lines, dict(text=line, ok=ok)]
+            if window:
+                print(line)
+
+        def before():
+            self.connected = True
+            while window and not self.started.wait(0.2):
                 if not self.is_open():
-                    return None
+                    raise Closed
+
         try:
             replay = match.play_match(sources, seed, folder, say=(lambda *_: None) if window else print,
-                                      on_round=self.add_round)
+                                      on_round=self.add_round, before=before, connected=connected)
+        except Closed:
+            return None
         except Exception as e:
             with self.ready:
-                self.error = f"The match had to stop: {e}"
+                self.error = "The match does not start." if isinstance(e, match.NotConnected) else f"The match had to stop: {e}"
                 self.ready.notify_all()
             if window:
+                print("The match does not start. Close the window, fix the entry and try again."
+                      if isinstance(e, match.NotConnected) else self.error)
                 self.wait_closed()
             raise
         replay.save(folder / "match.sumo")

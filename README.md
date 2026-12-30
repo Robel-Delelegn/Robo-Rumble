@@ -12,14 +12,37 @@ control or a mix. It only gets what the robot's own sensors measure, never the o
 
 ## From download to match day
 
-1. **Install** (Ubuntu 24.04 with ROS 2 Jazzy): `git clone https://github.com/Robel-Delelegn/Robo-Rumble.git`,
-   then `cd Robo-Rumble` and `./setup.sh`. Details: [Install, train, test](docs/6-setup.md)
-2. **Look at a match**: `./play fight examples/classic examples/classic`
-3. **Copy an example** and change it: `cp -r examples/classic my_robot`, then edit `my_robot/robot.yaml`
-4. **Test it**: `./play check my_robot` and `./play fight my_robot examples/classic`
-5. **Pack it**: `./play pack my_robot` checks it once more and writes a ZIP
-6. **Send the ZIP** to the person who runs the match. In WhatsApp, send it **as a document**
-7. **Match day**: `./play fight player_a.zip player_b.zip` opens the match window. Press Start
+You need Ubuntu 24.04 with ROS 2 Jazzy ([how to install it](docs/6-setup.md)).
+
+1. **Get it ready, once:**
+   ```bash
+   git clone https://github.com/Robel-Delelegn/Robo-Rumble.git && cd Robo-Rumble && ./setup.sh
+   ```
+2. **Copy the starter** and write your control into `my_robot/main.py`. Put your names into `my_robot/robot.yaml`:
+   ```bash
+   cp -r examples/starter my_robot
+   ```
+3. **Try it** against an example:
+   ```bash
+   ./play fight my_robot examples/classic
+   ```
+4. **Pack it.** This checks your entry and writes the ZIP:
+   ```bash
+   ./play pack my_robot
+   ```
+5. **Send the ZIP** to the person who runs the match. In WhatsApp, send it **as a document**.
+
+On match day, that person runs `./play fight player_a.zip player_b.zip`. The first ZIP drives robot 1, the second robot 2. The window shows
+who is connected to which robot, and then Start.
+
+## What your program does
+
+```
+/lowstate, lidar, camera  ->  your program  ->  /lowcmd
+```
+
+It subscribes to the sensors it wants and publishes one motor command for every `/lowstate`. That is all.
+[The starter](examples/starter/main.py) does it in about 30 lines. You never choose a robot, a side or a ROS domain: the same program works on both sides.
 
 ## The guide
 
@@ -30,7 +53,7 @@ control or a mix. It only gets what the robot's own sensors measure, never the o
 | [3. Arena and rules](docs/3-rules.md) | The ring, the rounds, how a match is won, what is not allowed |
 | [4. How a match is computed](docs/4-match.md) | Steps, time limits, seeds, recordings, checking a result again |
 | [5. What to submit](docs/5-entry.md) | The folder, `robot.yaml`, allowed packages, packing and checking |
-| [6. Install, train, test](docs/6-setup.md) | From a clean Ubuntu to your own trained robot; the two examples explained |
+| [6. Install, train, test](docs/6-setup.md) | From a clean Ubuntu to a tested robot; the examples explained; training your own model |
 | [7. Differences to a real Go2](docs/7-differences.md) | What is simplified or assumed, and what is untested |
 | [Change log](CHANGELOG.md) | What changed between versions |
 

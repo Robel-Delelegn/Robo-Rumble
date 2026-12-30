@@ -13,7 +13,7 @@ for (const [id, k] of [['first', 0], ['second', 1]]) {
 document.title = `${names[0]} vs ${names[1]} - Robo-Rumble`;
 await Promise.all([document.fonts.load('700 40px Barlow'), document.fonts.load('500 40px Barlow')]);
 
-const arena = new Arena($('arena'), unpack(await (await fetch('scene')).arrayBuffer()), info.colors, video);
+const arena = new Arena($('arena'), unpack(await (await fetch('scene')).arrayBuffer()), info.colors, video, info);
 const hud = new Hud($('hud'), info);
 const audio = new AudioContext();
 const volume = audio.createGain();
@@ -126,7 +126,7 @@ const watch = setInterval(() => { if (part.kind === 'round' && part.round.index 
 
 async function begin() {
   await audio.resume();
-  $('start').disabled = true; $('start').textContent = 'Starting both robots';
+  $('start').disabled = true; $('start').textContent = 'Computing round 1';
   if (info.mode === 'fight') await fetch('start', { method: 'POST' });
   try { await loadRound(0); await play({ kind: 'intro' }); } catch (e) { return fail(e); }
   $('lobby').hidden = true; $('bar').hidden = false;
@@ -155,10 +155,18 @@ if (video) {
   await fetch('frames-done', { method: 'POST' });
 } else {
   opening = unpack(await (await fetch('opening')).arrayBuffer());
-  $('start').disabled = false; $('start').textContent = info.mode === 'replay' ? 'Watch' : 'Start';
-  $('start').onclick = begin;
-  $('start').focus();
-  setInterval(() => fetch('ping').catch(() => {}), 2000);
+  const allow = (text) => { $('start').disabled = false; $('start').textContent = text; $('start').onclick = begin; $('start').focus(); };
+  let waiting = info.mode === 'fight';
+  if (waiting) $('start').textContent = 'Connecting both robots'; else allow('Watch');
+  const ask = async () => {                 // also tells the server that this window is still open
+    const s = await (await fetch('status')).json();
+    if (!waiting) return;
+    $('lines').replaceChildren(...s.lines.map(({ text, ok }) => Object.assign(document.createElement('li'), { textContent: text, className: ok ? '' : 'bad' })));
+    if (s.error) { waiting = false; $('start').hidden = true; $('note').textContent = s.error; }
+    else if (s.ready) { waiting = false; allow('Start'); }
+  };
+  const poll = () => ask().catch(() => {}).then(() => setTimeout(poll, waiting ? 300 : 2000));
+  poll();
   requestAnimationFrame(frame);
 
   const pause = () => {

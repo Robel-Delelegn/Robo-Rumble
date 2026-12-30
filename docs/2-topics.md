@@ -1,18 +1,18 @@
 # 2. Topics
 
 Names and messages are those of a real Go2. `unitree_go` is Unitree's own message package; `./setup.sh` builds it.
-Both robots use the same names. Each robot has its own ROS domain, so your program sees only its own robot
-and runs unchanged on either side.
+Both robots use the same names. The match starts your program inside its robot's own ROS domain, so it sees only its own robot
+and runs unchanged on either side. Don't set `ROS_DOMAIN_ID` or `domain_id` yourself.
 
 | Topic | Message | You | Rate |
 |---|---|---|---|
-| `/lowstate` | `unitree_go/msg/LowState` | subscribe | 50 Hz |
-| `/utlidar/cloud` | `sensor_msgs/msg/PointCloud2` | subscribe | 15.4 Hz |
-| `/utlidar/imu` | `sensor_msgs/msg/Imu` | subscribe | 50 Hz |
-| `/frontvideostream` | `unitree_go/msg/Go2FrontVideoData` | subscribe | 15 Hz (assumed) |
+| `/lowstate` | `unitree_go/msg/LowState` | **subscribe** | 50 Hz |
+| `/utlidar/cloud` | `sensor_msgs/msg/PointCloud2` | if you like | 15.4 Hz |
+| `/utlidar/imu` | `sensor_msgs/msg/Imu` | if you like | 50 Hz |
+| `/frontvideostream` | `unitree_go/msg/Go2FrontVideoData` | if you like | 15 Hz (assumed) |
 | `/lowcmd` | `unitree_go/msg/LowCmd` | **publish** | one for every `/lowstate` |
 
-Subscribe only to what you need. A topic nobody listens to is not computed, so leaving out lidar and camera makes
+`/lowstate` and `/lowcmd` are required, the rest is optional. A topic nobody listens to is not computed, so leaving out lidar and camera makes
 testing faster. Use the default (reliable) quality of service. The rates count simulated time.
 
 ## /lowstate
@@ -88,12 +88,14 @@ Larger values are cut.
 | A command arrives late | It is used in the next step if that step has no newer one yet; otherwise it is dropped |
 | No command yet in this round | The robot stands (kp 60, kd 5) |
 
-## Two rules for your code
+## Three rules for your code
 
 1. **Publish exactly one `/lowcmd` in the callback of `/lowstate`**, and nowhere else. The simulator waits for that
    answer. If your camera or lidar code decides something, store it and use it at the next `/lowstate`.
-   A program that publishes from a timer also works, but its matches are not repeatable.
 2. **Create the `/lowstate` subscription last.** When a cloud and a `/lowstate` wait at the same time, ROS 2 then
    handles the cloud first.
+
+3. **In Python, put plain numbers into messages**: `motor.q = float(x)`. ROS 2 doesn't accept NumPy numbers such as `np.float32`;
+   your program stops with "must be of type 'float'".
 
 Take the time from `tick`, never from the computer's clock: the simulation usually runs faster than real time.

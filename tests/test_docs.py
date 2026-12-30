@@ -27,7 +27,7 @@ FACTS = {
                    f"| {match.FIRST_LIMIT:.0f} s |", f"| {match.STEP_LIMIT} s |", f"| {match.ROUND_BUDGET:.0f} s, so 10 ms"],
     "5-entry.md": [*(f"\n{f}: " for f in entry.FIELDS), f"{entry.MAX_ZIP >> 20} MB", f"{entry.MAX_UNPACKED >> 20} MB unpacked",
                    f"{entry.MAX_FILES} files"],
-    "6-setup.md": [f"to {ros.DOMAINS[0]} (first robot) or {ros.DOMAINS[0] + 1}"],
+    "6-setup.md": ["to 20 (robot 1) or 21 (robot 2)"],
 }
 
 
@@ -47,6 +47,11 @@ def test_links_lead_somewhere():
 def test_the_yaml_in_the_guide_is_valid():
     block = re.search(r"```yaml\n(.*?)```", DOCS["5-entry.md"], re.S)[1]
     assert set(entry.read_yaml(block.encode())) == set(entry.FIELDS)
+
+
+def test_the_first_domains():
+    import re as r
+    assert r.search(r"^DOMAINS = range\(20, ", (sim.ROOT / "sumo/ros.py").read_text(), r.M)
 
 
 def test_budget_and_sensor_list():

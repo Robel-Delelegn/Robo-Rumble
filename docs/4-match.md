@@ -3,6 +3,19 @@
 The simulator is MuJoCo 3.9.0. Physics runs in steps of 0.004 s. Every fifth step the robots get new sensor readings and
 answer with a command: 50 times per simulated second.
 
+## Which program drives which robot
+
+The first entry on the command line drives robot 1, the second robot 2, in every round, even though the robots swap their starting sides. Each robot has its
+own ROS domain that no other program on the computer uses. Before Start, the match checks for each entry that
+
+- the program is running, in its own robot's domain and in no other,
+- it subscribes to `/lowstate`,
+- it is the only one that publishes `/lowcmd` there, and
+- a command it sends arrives at its robot.
+
+The window and the terminal then show for example `Robot 1 (orange): Classic by Player A: connected`, or `NOT connected` with the reason. If another program
+joins during the match, the match stops and does not count. Domains that something else is using are skipped, so two matches can run at the same time.
+
 ## One step
 
 1. The simulator publishes a new camera picture and lidar cloud if there is one, then `/utlidar/imu`.
@@ -11,7 +24,6 @@ answer with a command: 50 times per simulated second.
 4. When both have answered, or the time is up, it moves the physics on by 0.02 s.
 
 A fast program makes the match compute faster, but gives no advantage: the simulated time stands still while you think.
-A program that does not subscribe to `/lowstate` is waited for only when a topic it does subscribe to is new.
 
 ## Time limits
 

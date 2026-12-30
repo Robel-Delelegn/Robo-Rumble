@@ -116,6 +116,6 @@ def test_same_names_and_colours_can_be_told_apart(tmp_path):
     assert entry.bright("#000000") != "#000000" and entry.bright("#ffffff") == "#ffffff"
 
 
-@pytest.mark.parametrize("name", ["classic", "learned"])
+@pytest.mark.parametrize("name", ["starter", "model", "classic", "cpp"])
 def test_the_examples_name_the_current_standard(name):
     assert read_yaml((EXAMPLES / name / "robot.yaml").read_bytes())["standard"] == standard.latest()[0]

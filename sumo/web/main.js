@@ -6,11 +6,14 @@ const $ = (id) => document.getElementById(id);
 const info = await (await fetch('info')).json();
 const video = info.mode === 'video';
 const names = info.names;
-$('red').textContent = names[0]; $('blue').textContent = names[1];
+for (const [id, k] of [['first', 0], ['second', 1]]) {
+  $(id).querySelector('b').textContent = names[k]; $(id).querySelector('b').style.color = info.text[k];
+  $(id).querySelector('small').textContent = info.people[k];
+}
 document.title = `${names[0]} vs ${names[1]} - Robo-Rumble`;
 await Promise.all([document.fonts.load('700 40px Barlow'), document.fonts.load('500 40px Barlow')]);
 
-const arena = new Arena($('arena'), unpack(await (await fetch('scene')).arrayBuffer()), names, video);
+const arena = new Arena($('arena'), unpack(await (await fetch('scene')).arrayBuffer()), info.colors, video);
 const hud = new Hud($('hud'), info);
 const audio = new AudioContext();
 const volume = audio.createGain();
@@ -76,7 +79,7 @@ function draw(t, dt, clock) {
   let state = { kind: part.kind, t, rounds: part.rounds };
   if (part.kind === 'lobby' || part.kind === 'intro') {
     if (opening) arena.pose(opening, 0);
-    arena.drawEdge(0, clock); arena.excited = part.kind === 'intro' ? .5 : .1;
+    arena.excited = part.kind === 'intro' ? .5 : .1;
     arena.direct('intro', part.kind === 'intro' ? t : 0, dt, null);
   } else if (part.kind === 'final') {
     arena.excited = 1; arena.direct('final', clock, dt, rounds.at(-1).match_winner);
@@ -85,7 +88,6 @@ function draw(t, dt, clock) {
     const mode = fight < 0 ? 'ready' : fight < end ? 'fight' : 'result';
     const before = r.index ? rounds[r.index - 1].score : [0, 0];
     arena.pose(r, Math.max(0, fight) / r.dt);
-    arena.drawEdge(Math.min(Math.max(0, fight), end), clock);
     const wide = r.channels.length, i = Math.min(r.frames - 1, Math.max(0, Math.floor(fight / r.dt)));
     const heat = mode === 'result' ? 1 : fight > 0 ? .25 + Math.min(.6, r.sounds[i * wide] / 900) : .2;
     arena.excited += (heat - arena.excited) * (dt ? 1 - Math.exp(-dt * 3) : 1);
@@ -124,7 +126,7 @@ const watch = setInterval(() => { if (part.kind === 'round' && part.round.index 
 
 async function begin() {
   await audio.resume();
-  $('start').disabled = true; $('start').textContent = 'Loading both models';
+  $('start').disabled = true; $('start').textContent = 'Starting both robots';
   if (info.mode === 'fight') await fetch('start', { method: 'POST' });
   try { await loadRound(0); await play({ kind: 'intro' }); } catch (e) { return fail(e); }
   $('lobby').hidden = true; $('bar').hidden = false;

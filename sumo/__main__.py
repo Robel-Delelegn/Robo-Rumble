@@ -217,8 +217,12 @@ def main():
     c.add_argument("action", nargs="?", choices=["check", "update", "declare"], default="check")
     c = add("test", None, "run the tests; further words go to pytest")
     if sys.argv[1:2] == ["test"]:
+        os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"      # ROS 2 brings plugins that need more packages
         import pytest
-        sys.exit(pytest.main([str(Path(__file__).resolve().parent.parent / "tests"), *sys.argv[2:]]))
+        words = sys.argv[2:]
+        if not any(Path(w.split("::")[0]).exists() for w in words):
+            words.append(str(Path(__file__).resolve().parent.parent / "tests"))
+        sys.exit(pytest.main(["-p", "xdist", *words]))
     args = p.parse_args()
     from .entry import EntryError
     from .ros import RosError

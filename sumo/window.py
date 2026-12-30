@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from . import match, recording, sim, sound, standard
+from .entry import labels, load_entry
 from .robot import ROBOT
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -125,8 +126,10 @@ class Show:
 
     # --- preparing the match for the page
 
-    def describe(self, names, meta_seed, mode):
-        self.info = dict(names=[n[:24] for n in names], mode=mode, standard=standard.latest()[0], robot=ROBOT.name,
+    def describe(self, shown, meta_seed, mode):
+        self.info = dict(names=[x["name"] for x in shown], people=[x["competitor"] + (f", {x['team']}" if x["team"] else "") for x in shown],
+                         colors=[x["color"] for x in shown], text=[x["text_color"] for x in shown],
+                         limit=sim.RULES["round_seconds"], mode=mode, standard=standard.latest()[0], robot=ROBOT.name,
                          seed=meta_seed, rounds=match.ROUNDS, intro=INTRO, final=FINAL, lead=LEAD, tail=TAIL,
                          card=CARD, beat=BEAT, fps=FPS)
 
@@ -145,15 +148,16 @@ class Show:
                 .reshape(a["shape"]) for a in head["arrays"]}
         base = [0, data["poses"].shape[1] // 2]
         out = np.linalg.norm(data["poses"][:, base, :2], axis=2).max(1)
-        legal = np.array([sim.ring_radius(i * sim.CONTROL_DT) for i in range(len(out))])
         beeps = [(CARD + BEAT * k, 620) for k in range(3)] + [(LEAD, 1240)]
+        late = [LEAD + sim.RULES["round_seconds"] - k for k in range(10, 0, -1)]
+        late = [(t, 880) for t in late if t < LEAD + r["steps"] * sim.CONTROL_DT]
         self.sounds[f"{index}.wav"] = sound.round_track(
-            data["sounds"], head["channels"], r["steps"], sim.CONTROL_DT, LEAD, TAIL, beeps, r["winner"], legal - out,
+            data["sounds"], head["channels"], r["steps"], sim.CONTROL_DT, LEAD, TAIL, beeps, late, r["winner"], sim.RULES["ring_radius"] - out,
             seed=index + 10)
         more = match._undecided(played)
         if meta["rounds"][index]["forfeit"] and all(meta["rounds"][index]["private_errors"]):
             more = False
-        head.update(index=index, winner=r["winner"], reason=r["reason"], start=r["start"], sudden=r["sudden_death"],
+        head.update(index=index, winner=r["winner"], reason=r["reason"], start=r["start"], from_centre=r["from_centre"], sudden=r["sudden_death"],
                     score=match._score(played), more=more, match_winner=None if more else match._match_winner(played),
                     seconds=r["steps"] * sim.CONTROL_DT)
         text = json.dumps(head).encode()
@@ -202,10 +206,11 @@ class Show:
 
     # --- the three uses
 
-    def fight(self, sources, names, seed, folder, window=True):
+    def fight(self, sources, seed, folder, window=True):
         """Open the window, wait for Start, play. Returns the replay, or None without a start."""
-        labels = [match.clean_name(n or Path(s).stem) for n, s in zip(names, sources)]
-        self.describe(labels, seed, "fight")
+        with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
+            shown = labels(*(load_entry(s, Path(tmp) / str(k)) for k, s in enumerate(sources)))
+        self.describe(shown, seed, "fight")
         self.sounds["intro.wav"] = sound.intro_track(INTRO)
         if window:
             self.open()
@@ -214,7 +219,7 @@ class Show:
                     return None
         try:
             replay = match.play_match(sources, seed, folder, say=(lambda *_: None) if window else print,
-                                      names=labels, on_round=self.add_round)
+                                      on_round=self.add_round)
         except Exception as e:
             with self.ready:
                 self.error = f"The match had to stop: {e}"
@@ -225,7 +230,7 @@ class Show:
         replay.save(folder / "match.sumo")
         for k, e in enumerate(replay.meta["rounds"][-1]["private_errors"]):
             if e:
-                print(f"{labels[k]} is out: {e}")
+                print(f"{shown[k]['name']} is out: {e}")
         if window:
             self.wait_closed()
         return replay
@@ -236,7 +241,7 @@ class Show:
             print(f"{level}: " + "; ".join(problems + notes))
         if problems:
             raise SystemExit("This replay cannot be shown: " + "; ".join(problems))
-        self.describe([e["name"] for e in replay.meta["entries"]], replay.meta["seed"], "replay")
+        self.describe(replay.meta["entries"], replay.meta["seed"], "replay")
         self.sounds["intro.wav"] = sound.intro_track(INTRO)
         cut = replay.meta["rounds"]
         for i in range(len(cut)):

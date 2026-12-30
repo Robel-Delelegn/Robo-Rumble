@@ -129,8 +129,9 @@ def final_track(seconds, draw):
     return s.wav()
 
 
-def round_track(sounds, names, steps, dt, lead, tail, beeps, winner, radius_left, seed):
-    """sounds: [frames, channels] from recording.py; radius_left: distance to the edge (m) per frame."""
+def round_track(sounds, names, steps, dt, lead, tail, beeps, late, winner, radius_left, seed):
+    """sounds: [frames, channels] from recording.py; radius_left: distance to the edge (m) per
+    frame; beeps: the countdown, ending with the start; late: ticks of the last seconds."""
     fight = steps * dt
     s = Track(lead + fight + tail, seed)
     rng, n = s.rng, len(sounds)
@@ -163,6 +164,8 @@ def round_track(sounds, names, steps, dt, lead, tail, beeps, winner, radius_left
 
     for at, freq in beeps:
         s.add(beep(freq, 0.28 if freq < 900 else 0.7), at, 0.5, room=0.8)
+    for at, freq in late:
+        s.add(beep(freq, 0.12), at, 0.35, room=0.8)
     s.add(horn((147, 220, 294), 0.5), beeps[-1][0], 0.3, room=0.8)
     s.add(horn((98, 123.5, 147), 0.9), lead + fight + 0.05, 0.6, room=1)
 

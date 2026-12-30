@@ -1,10 +1,14 @@
 // Names, score, clock, countdown and results, drawn on a canvas so the video gets them too.
-const RED = '#ff5a4d', BLUE = '#5b9dff', INK = '#f2f3f5', SOFT = '#c9ccd2', PANEL = 'rgba(10,11,14,.86)';
+const HURRY = '#ff5a4d', INK = '#f2f3f5', SOFT = '#c9ccd2', PANEL = 'rgba(10,11,14,.86)';
 
-const HOW = { 'out of ring': 'Ring out', 'out of shrinking ring': 'Ring out', 'knocked over': 'Knock-out', forfeit: 'Model failed', time: 'Time', 'physics fault': 'Physics fault' };
+const HOW = { 'out of ring': 'Ring out', 'knocked over': 'Knock-out', forfeit: 'Program failed', time: 'Nearer the centre', 'physics fault': 'Physics fault' };
 
 export class Hud {
-  constructor(element, info) { this.c = element; this.g = element.getContext('2d'); this.info = info; }
+  constructor(element, info) {
+    this.c = element; this.g = element.getContext('2d'); this.info = info;
+  }
+
+  color(k) { return k === null ? INK : this.info.text[k]; }
 
   text(s, x, y, size, { color = INK, align = 'center', weight = 700, width } = {}) {
     const g = this.g;
@@ -23,20 +27,22 @@ export class Hud {
     if (s.mode === 'ready') this.countdown(s, W, H);
     else if (s.mode === 'fight' && s.fight < .9) this.big('FIGHT', W, H, 1 - s.fight / .9);
     else if (s.mode === 'result') this.result(s, W, H);
-    if (s.mode === 'fight' && s.fight > 20 && s.fight < 23.5) this.strip('The ring is shrinking', W, 206, RED);
+    const left = this.info.limit - s.fight;
+    if (s.mode === 'fight' && left < 10 && left > 7) this.strip('10 seconds left. Nearer the centre wins', W, 206, HURRY);
   }
 
   board(s, W) {
     const g = this.g, n = this.info.names, half = Math.min(620, W / 2 - 40), mid = W / 2, y = 34, h = 84;
     g.fillStyle = PANEL; g.beginPath(); g.roundRect(mid - half, y, half * 2, h, 8); g.fill();
-    g.fillStyle = RED; g.fillRect(mid - half, y + h - 6, half - 120, 6);
-    g.fillStyle = BLUE; g.fillRect(mid + 120, y + h - 6, half - 120, 6);
+    g.fillStyle = this.color(0); g.fillRect(mid - half, y + h - 6, half - 120, 6);
+    g.fillStyle = this.color(1); g.fillRect(mid + 120, y + h - 6, half - 120, 6);
     const room = half - 120 - 118;
     this.text(n[0], mid - half + 26, y + 40, 46, { align: 'left', width: room });
     this.text(n[1], mid + half - 26, y + 40, 46, { align: 'right', width: room });
-    this.text(String(s.score[0]), mid - 156, y + 41, 64, { color: RED });
-    this.text(String(s.score[1]), mid + 156, y + 41, 64, { color: BLUE });
-    this.text(s.seconds.toFixed(1), mid, y + 42, 58, { color: s.seconds > 20 ? RED : INK });
+    this.text(String(s.score[0]), mid - 156, y + 41, 64, { color: this.color(0) });
+    this.text(String(s.score[1]), mid + 156, y + 41, 64, { color: this.color(1) });
+    const left = Math.max(0, this.info.limit - s.seconds), whole = Math.ceil(left - 1e-6);
+    this.text(left <= 10 ? left.toFixed(1) : `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`, mid, y + 42, 58, { color: left <= 10 ? HURRY : INK });
     const label = s.round.sudden ? 'Sudden death' : `Round ${s.round.index + 1} of ${this.info.rounds}`;
     this.text(label, mid, y + h + 24, 28, { color: SOFT, weight: 500 });
   }
@@ -66,17 +72,20 @@ export class Hud {
 
   result(s, W, H) {
     if (s.after < .5) return;
-    const r = s.round, name = r.winner === null ? 'Draw' : `${this.info.names[r.winner]} wins the round`;
-    this.strip(name, W, H * .8, r.winner === null ? INK : r.winner ? BLUE : RED, 88, 170, `${HOW[r.reason] ?? r.reason} after ${r.seconds.toFixed(1)} s`);
+    const r = s.round, [a, b] = r.from_centre.map(x => x.toFixed(2));
+    const how = r.reason === 'time' ? (r.winner === null ? `Time is up: both ${a} m from the centre` : `Time is up: ${r.winner ? b : a} m from the centre against ${r.winner ? a : b} m`)
+      : `${HOW[r.reason] ?? r.reason} after ${r.seconds.toFixed(1)} s`;
+    const name = r.winner === null ? 'Draw' : `${this.info.names[r.winner]} wins the round`;
+    this.strip(name, W, H * .8, this.color(r.winner), 88, 170, how);
   }
 
   intro(s, W, H) {
     const a = Math.min(1, s.t * 2) * Math.min(1, Math.max(0, (this.info.intro - s.t) * 3)), g = this.g, n = this.info.names, y = H * .8;
     g.save(); g.globalAlpha = a; g.fillStyle = PANEL; g.fillRect(0, y - 95, W, 190);
-    this.text(n[0], W / 2 - 80, y - 10, 100, { color: RED, align: 'right', width: W / 2 - 130 });
-    this.text(n[1], W / 2 + 80, y - 10, 100, { color: BLUE, align: 'left', width: W / 2 - 130 });
+    this.text(n[0], W / 2 - 80, y - 10, 100, { color: this.color(0), align: 'right', width: W / 2 - 130 });
+    this.text(n[1], W / 2 + 80, y - 10, 100, { color: this.color(1), align: 'left', width: W / 2 - 130 });
     this.text('vs', W / 2, y - 6, 50, { color: SOFT, weight: 500 });
-    this.text(`${this.info.robot} against ${this.info.robot}. ${this.info.rounds} rounds, ${this.info.rounds} starting positions.`, W / 2, y + 62, 32, { color: SOFT, weight: 500 });
+    this.text(`${this.info.people[0]} against ${this.info.people[1]}`, W / 2, y + 62, 32, { color: SOFT, weight: 500 });
     g.restore();
   }
 
@@ -84,14 +93,14 @@ export class Hud {
     const g = this.g, last = s.rounds.at(-1), w = last.match_winner, n = this.info.names;
     const row = 50, top = H * .5 - s.rounds.length * row / 2 + 40, wide = Math.min(1120, W - 60), x = W / 2 - wide / 2;
     g.fillStyle = 'rgba(8,9,11,.72)'; g.fillRect(0, 0, W, H);
-    this.text(w === null ? 'The match is a draw' : `${n[w]} wins the match`, W / 2, top - 200, 130, { color: w === null ? INK : w ? BLUE : RED, width: W - 80 });
+    this.text(w === null ? 'The match is a draw' : `${n[w]} wins the match`, W / 2, top - 200, 130, { color: this.color(w), width: W - 80 });
     this.text(`${last.score[0]} : ${last.score[1]}`, W / 2, top - 92, 84);
     s.rounds.forEach((r, i) => {
       const y = top + i * row, o = { align: 'left', weight: 500, color: SOFT };
       g.fillStyle = i % 2 ? 'rgba(14,15,18,.80)' : 'rgba(30,32,37,.85)'; g.fillRect(x, y - row / 2, wide, row);
       this.text(r.sudden ? 'Sudden death' : `Round ${i + 1}`, x + 24, y + 1, 32, o);
       this.text(r.start, x + wide * .2, y + 1, 32, o);
-      this.text(r.winner === null ? 'Draw' : n[r.winner], x + wide * .4, y + 1, 34, { align: 'left', color: r.winner === null ? INK : r.winner ? BLUE : RED, width: wide * .3 });
+      this.text(r.winner === null ? 'Draw' : n[r.winner], x + wide * .4, y + 1, 34, { align: 'left', color: this.color(r.winner), width: wide * .3 });
       this.text(HOW[r.reason] ?? r.reason, x + wide * .72, y + 1, 32, { ...o, width: wide * .15 });
       this.text(`${r.seconds.toFixed(1)} s`, x + wide - 24, y + 1, 32, { ...o, align: 'right' });
     });

@@ -3,8 +3,6 @@ import * as THREE from './vendor/three.module.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-const RED = 0xc8210f, BLUE = 0x0f4fc8;
-
 export function unpack(buffer) {
   const size = new DataView(buffer).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
@@ -47,9 +45,9 @@ function grain(size, spread, seed, blur = 0) {
 }
 
 export class Arena {
-  constructor(element, scene, names, still) {
+  constructor(element, scene, colors, still) {
     this.data = scene;
-    this.names = names;
+    this.colors = colors;
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: element, antialias: true, preserveDrawingBuffer: still, powerPreference: 'high-performance' });
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -180,16 +178,12 @@ export class Arena {
     top.position.z = H + .0005; top.receiveShadow = true;
     const side = new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 128, 1, true), new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: .5, metalness: .4 }));
     side.rotation.x = Math.PI / 2; side.position.z = H / 2; side.castShadow = side.receiveShadow = true;
+    const glow = (k) => { const c = new THREE.Color(this.colors[k]); return c.multiplyScalar(3 / Math.max(.05, c.r, c.g, c.b)); };
     const strip = (color, from) => {
       const m = new THREE.Mesh(new THREE.TorusGeometry(R + .004, .012, 10, 96, Math.PI), new THREE.MeshBasicMaterial({ color }));
       m.position.z = H * .55; m.rotation.z = from; return m;
     };
-    this.scene.add(top, side, strip(new THREE.Color(3, .22, .12), Math.PI / 2), strip(new THREE.Color(.1, .7, 3), -Math.PI / 2));
-    // The legal edge: this is what counts, and it shrinks.
-    this.edge = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, .3, .15), transparent: true }));
-    this.outside = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xa01408, transparent: true, opacity: .3, depthWrite: false }));
-    this.edge.position.z = H + .004; this.outside.position.z = H + .002;
-    this.scene.add(this.edge, this.outside);
+    this.scene.add(top, side, strip(glow(0), Math.PI / 2), strip(glow(1), -Math.PI / 2));
   }
 
   crowd() {
@@ -232,7 +226,7 @@ export class Arena {
       g.setIndex(new THREE.BufferAttribute(d[`i${k}`], 1));
       return g;
     });
-    for (const team of [RED, BLUE]) {
+    for (const team of this.colors) {
       const paint = new THREE.MeshPhysicalMaterial({ color: team, roughness: .42, metalness: .1, clearcoat: .7, clearcoatRoughness: .25 });
       const others = new Map();
       const links = Array.from({ length: d.bodies }, () => new THREE.Group());
@@ -268,24 +262,6 @@ export class Arena {
       a.set(p[u + 4], p[u + 5], p[u + 6], p[u + 3]); b.set(p[v + 4], p[v + 5], p[v + 6], p[v + 3]);
       g.quaternion.slerpQuaternions(a, b, f);
     });
-  }
-
-  legal(time) {
-    const d = this.data, k = Math.min(1, Math.max(0, 1 - (time - d.shrink_start) / (d.shrink_end - d.shrink_start)));
-    return d.ring_radius * k;
-  }
-
-  drawEdge(time, clock) {
-    const r = this.legal(time), R = this.data.ring_radius, shrinking = r < R;
-    const key = Math.round(r * 500);
-    if (key !== this.edgeKey) {
-      this.edgeKey = key;
-      this.edge.geometry.dispose(); this.outside.geometry.dispose();
-      this.edge.geometry = new THREE.RingGeometry(Math.max(0, r - .022), Math.max(.001, r), 128);
-      this.outside.geometry = new THREE.RingGeometry(Math.max(.001, r), R, 128);
-    }
-    this.outside.visible = this.edge.visible = shrinking;
-    this.edge.material.opacity = .75 + .25 * Math.sin(clock * 9);
   }
 
   moveCrowd(clock) {

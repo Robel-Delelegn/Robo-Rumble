@@ -121,7 +121,10 @@ class SumoEnv(gymnasium.Env):
         self.sensors.reset(number, self.side)
         self.opponent.reset(dict(round=1, score=[0, 0]))
         self.before = state(self.arena)
-        return self.sensors.read(), dict(truth=self.arena.truth(self.side))
+        return self._read(), dict(truth=self.arena.truth(self.side))
+
+    def _read(self):
+        return {n: v.copy() for n, v in self.sensors.read().items()}     # slow sensors repeat their array
 
     def step(self, action):
         a, me = self.arena, self.side
@@ -137,7 +140,7 @@ class SumoEnv(gymnasium.Env):
         if a.result:
             info.update(reason=a.result[1], won=a.result[0] == [1 - me])
         ended = a.result is not None
-        return self.sensors.read(), float(reward[me]), ended, not ended and a.time >= self.seconds, info
+        return self._read(), float(reward[me]), ended, not ended and a.time >= self.seconds, info
 
 
 def _worker(pipe, shapes, names, first, count, seed, opponents, reward, make, wanted, seconds):

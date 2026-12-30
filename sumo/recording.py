@@ -100,6 +100,15 @@ class Forces:
         np.maximum(self.body, body, out=self.body)
 
 
+def opening(seed):
+    """The robots waiting in their first starting position, shown before Start."""
+    arena = sim.Arena()
+    arena.reset(seed)
+    d, order = arena.data, np.concatenate([_robot_bodies(arena.model, s) for s in (0, 1)])
+    return pack(dict(dt=sim.CONTROL_DT, frames=1),
+                ("poses", np.concatenate([d.xpos[order], d.xquat[order]], 1)[None].astype(np.float32)))
+
+
 def record_round(replay, index):
     """(packed bytes, ok): the round for the browser, and whether it matched the record."""
     from .match import replay_round
@@ -125,6 +134,6 @@ def record_round(replay, index):
             arena.advance(forces)
             note(arena)
     header = dict(dt=sim.CONTROL_DT, steps=r["steps"], frames=len(poses),
-                  sounds=["clash", *(f"foot{k}_{i}" for k in "ab" for i in range(len(ROBOT.feet))),
+                  channels=["clash", *(f"foot{k}_{i}" for k in "ab" for i in range(len(ROBOT.feet))),
                           "body_a", "body_b", "motor_a", "motor_b"])
     return pack(header, ("poses", np.array(poses, np.float32)), ("sounds", np.array(sounds, np.float32))), ok

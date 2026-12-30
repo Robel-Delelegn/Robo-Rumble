@@ -1,16 +1,14 @@
 import copy
 import json
 import math
-import stat
-import zipfile
 
 import numpy as np
 import pytest
 
 from sumo import kit, match, sim
-from sumo.entry import EntryError, load_entry
-from sumo.env import SumoEnv
-from sumo.robot import JOINT_HIGH, JOINT_LOW, OBS_LAYOUT, OBS_SIZE, ROBOT, STAND
+from sumo.entry import load_entry
+from sumo.env import SumoEnv, VecSumo
+from sumo.robot import JOINT_HIGH, JOINT_LOW, OBS_SIZE, OBSERVATION, ROBOT, STAND
 
 ENTRIES = sim.ROOT / "entries"
 GOOD = "import sumokit\nclass Controller:\n def reset(self, info): self.g = sumokit.Trot()\n def act(self, obs): return self.g.step(obs, 0.8)\n"
@@ -40,7 +38,7 @@ def test_start_is_the_same_for_both_sides():
 
 
 def test_the_kit_fits_the_robot():
-    assert [(n, k) for n, k, _ in OBS_LAYOUT] == kit.OBS_LAYOUT
+    assert [(o[0], o[1]) for o in OBSERVATION] == kit.OBS_LAYOUT
     assert np.allclose(kit.JOINT_LOW, JOINT_LOW) and np.allclose(kit.JOINT_HIGH, JOINT_HIGH)
     assert np.array_equal(kit.STAND, STAND) and kit.DT == pytest.approx(sim.CONTROL_DT)
 
@@ -119,52 +117,21 @@ def test_a_motor_cannot_push_beyond_its_top_speed():
     assert (forces[0] <= 1e-9).all()
 
 
+def test_broken_physics_is_a_draw():
+    arena = sim.Arena()
+    arena.reset(0)
+    arena.data.qvel[arena.v[0]] = 1e12
+    assert arena.step([STAND] * 2) == ([0, 1], "physics fault")
+    arena.reset(0)
+    assert arena.step([STAND] * 2) is None
+
+
 # --- entries
 
-def test_folder_and_zip_have_the_same_hash(tmp_path):
+def test_a_fighter_folder_is_copied_not_used_in_place(tmp_path):
     src = make(tmp_path / "e")
-    for prefix in ("", "e/"):
-        z = tmp_path / f"z{len(prefix)}.zip"
-        with zipfile.ZipFile(z, "w") as f:
-            for p in src.iterdir():
-                f.write(p, prefix + p.name)
-        assert load_entry(z, tmp_path / f"o{len(prefix)}").sha256 == load_entry(src, tmp_path / f"f{len(prefix)}").sha256
-
-
-@pytest.mark.parametrize("name", ["../evil.py", "/evil.py", "a/../../evil.py", "..\\evil.py", "C:evil.py"])
-def test_zip_paths_cannot_escape(tmp_path, name):
-    z = tmp_path / "z.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr("manifest.json", '{"name": "x"}')
-        f.writestr("controller.py", GOOD)
-        info = zipfile.ZipInfo("x")
-        info.filename = name
-        f.writestr(info, "x")
-    with pytest.raises(EntryError, match="unsafe"):
-        load_entry(z, tmp_path / "out")
-    assert not (tmp_path / "out").exists() and not (tmp_path / "evil.py").exists()
-
-
-def test_zip_links_and_bombs_are_refused(tmp_path, monkeypatch):
-    z = tmp_path / "link.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        info = zipfile.ZipInfo("controller.py")
-        info.external_attr = (stat.S_IFLNK | 0o777) << 16
-        f.writestr(info, "/etc/passwd")
-    with pytest.raises(EntryError, match="links"):
-        load_entry(z, tmp_path / "a")
-    monkeypatch.setattr("sumo.entry.MAX_BYTES", 10_000)
-    z = tmp_path / "bomb.zip"
-    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as f:
-        f.writestr("controller.py", "0" * 1_000_000)
-    with pytest.raises(EntryError, match="larger"):
-        load_entry(z, tmp_path / "b")
-
-
-@pytest.mark.parametrize("manifest", ["{", "[]", "{}", '{"name": ""}', '{"name": 3}', '{"name": "a\\nb"}'])
-def test_bad_manifests(tmp_path, manifest):
-    with pytest.raises(EntryError):
-        load_entry(make(tmp_path / "e", manifest=manifest), tmp_path / "out")
+    e = load_entry(src, tmp_path / "out", "  My\nname ")
+    assert e.kind == "python" and e.folder != src and e.name == "My name"
 
 
 # --- matches
@@ -173,18 +140,19 @@ def test_match_replays_exactly_and_tampering_is_caught(tmp_path):
     replay = match.play_match([ENTRIES / "shovel", ENTRIES / "bulldozer"], 3, tmp_path, say=quiet)
     replay.save(tmp_path / "m.sumo")
     loaded = match.Replay.load(tmp_path / "m.sumo")
-    assert loaded.meta == json.loads(json.dumps(replay.meta))
-    assert match.verify(loaded) == ([], [])
+    assert loaded.meta["rounds"] == json.loads(json.dumps(replay.meta["rounds"]))
+    assert all(set(e) == {"name", "kind"} for e in loaded.meta["entries"])
+    assert match.verify(loaded) == ("EXACT", [], [])
     rounds = loaded.meta["rounds"]
     assert len(rounds) >= 5 and [r["start_index"] for r in rounds[:5]] == [0, 1, 2, 3, 4]
     assert [r["sides"] for r in rounds[:3]] == [[0, 1], [1, 0], [0, 1]]
 
     changed = copy.deepcopy(loaded)
     changed.actions[0][5, 0, 1] += 0.01
-    assert match.verify(changed)[0]
+    assert match.verify(changed)[0] == "FAILED"
     changed = copy.deepcopy(loaded)
     changed.meta["rounds"][0]["winner"] = 1 - loaded.meta["rounds"][0]["winner"]
-    assert any("different result" in p for p in match.verify(changed)[0])
+    assert any("comes out differently" in p for p in match.verify(changed)[1])
 
 
 @pytest.mark.parametrize("code, word", [
@@ -198,7 +166,7 @@ def test_broken_controller_forfeits(tmp_path, code, word):
     assert replay.meta["score"] == [0, 5] and replay.meta["winner"] == 1
     r = replay.meta["rounds"][0]
     assert r["reason"] == "forfeit" and word in r["private_errors"][0] and r["private_errors"][1] is None
-    assert match.verify(replay)[0] == []
+    assert match.verify(replay)[0] == "EXACT"
 
 
 def test_hanging_controller_forfeits(tmp_path):
@@ -216,7 +184,7 @@ def test_one_slow_step_holds_the_last_action(tmp_path):
     assert 10 in missed
     a = replay.actions[0][:, 0]
     assert np.array_equal(a[10], a[9]) and not np.array_equal(a[9], a[8])
-    assert match.verify(replay)[0] == []
+    assert match.verify(replay)[0] == "EXACT"
     assert "hello 1" in (tmp_path / "logs" / "log_A.txt").read_text()
 
 
@@ -227,7 +195,7 @@ def test_all_five_rounds_then_sudden_death(scores, more):
     assert match._undecided([dict(winner=w) for w in scores]) == more
 
 
-def test_the_draft_standard_is_up_to_date():
+def test_the_written_standard_is_up_to_date():
     from sumo import standard
     name, frozen = standard.latest()
     assert standard.require()["name"] == name
@@ -248,11 +216,60 @@ def test_changed_code_stops_official_matches(monkeypatch):
 
 def test_training_environment():
     from gymnasium.utils.env_checker import check_env
-    env = SumoEnv(ENTRIES / "bulldozer")
+    env = SumoEnv("bulldozer")
     check_env(env, skip_render_check=True)
     env.reset(seed=1)
     done = False
     while not done:
-        obs, reward, done, _, info = env.step(np.zeros(12))
+        obs, reward, done, _, info = env.step(STAND)
         assert np.isfinite(reward) and obs.shape == (OBS_SIZE,)
     assert "won" in info
+
+
+def test_training_and_official_match_move_identically(tmp_path):
+    """The actions of an official round, fed to the training environment, give the same
+    observations and the same end, to the last digit."""
+    replay = match.play_match([ENTRIES / "shovel", ENTRIES / "bulldozer"], 5, tmp_path, say=quiet)
+    for index in range(2):
+        r, actions = replay.meta["rounds"][index], replay.actions[index]
+
+        class Recorded:
+            def reset(self, info):
+                self.i = 0
+
+            def act(self, obs):
+                self.i += 1
+                return actions[self.i - 1, 1]
+        env = SumoEnv(Recorded())
+        env.reset(seed=0)
+        env.side = 0
+        env.arena.reset(r["seed"], r["start_index"])
+        official = match.replay_round(replay, index)
+        next(official)
+        for i in range(r["steps"]):
+            obs, _, done, _, _ = env.step(actions[i, 0])
+            arena, _ = next(official)
+            assert np.array_equal(obs, arena.observe(0).astype(np.float32))
+        assert done and env.arena.state_hash() == r["final_state"]
+
+
+def test_many_fights_at_once():
+    env = VecSumo(8, 2, {"statue": 1, "self": 1})
+    try:
+        ended = 0
+        for _ in range(120):
+            obs, reward, done, won = env.step(np.tile(STAND + [0, 0.9, 0] * 4, (8, 2, 1)))
+            ended += done.sum()
+        assert obs.shape == (8, 2, OBS_SIZE) and np.isfinite(obs).all() and np.isfinite(reward).all()
+    finally:
+        env.close()
+
+
+def test_a_replay_from_another_computer_only_needs_the_same_results(tmp_path):
+    replay = match.play_match([ENTRIES / "shovel", ENTRIES / "bulldozer"], 4, tmp_path, say=quiet)
+    replay.meta["environment"] = dict(replay.meta["environment"], processor="Another CPU")
+    replay.meta["rounds"][0]["final_state"] = "0" * 64
+    level, problems, notes = match.verify(replay)
+    assert level == "SAME RESULT" and not problems and any("processor" in n for n in notes)
+    replay.meta["environment"] = sim.environment()
+    assert match.verify(replay)[0] == "FAILED"

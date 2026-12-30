@@ -1,7 +1,5 @@
 """Model entries: what is accepted, what is refused with a clear message, and what is contained."""
-import json
 import sys
-import zipfile
 
 import numpy as np
 import onnx
@@ -20,7 +18,7 @@ N, F = len(STAND), TensorProto.FLOAT
 
 def start(tmp_path, m, steps=3):
     """Load a model entry as the platform does and ask it a few times. Returns the actions."""
-    entry = load_entry(make.write(tmp_path / "e.zip", m, "T"), tmp_path / "out", models_only=True)
+    entry = load_entry(make.write(tmp_path / "e.onnx", m), tmp_path / "out")
     r = match.Remote(entry, tmp_path / "log", tmp_path)
     try:
         r.ready()
@@ -68,10 +66,11 @@ def test_answers_are_clipped_to_the_joint_range(tmp_path):
 
 
 def test_model_match_is_recorded_and_verified(tmp_path):
-    a = make.write(tmp_path / "a.zip", make.walker(), "Walker")
-    b = make.write(tmp_path / "b.zip", make.statue(), "Statue")
-    replay = match.play_match([a, b], 1, tmp_path / "logs", say=lambda *_: None, models_only=True)
-    assert len(replay.meta["rounds"]) >= 5 and match.verify(replay) == ([], [])
+    a = make.write(tmp_path / "a.onnx", make.walker())
+    b = make.write(tmp_path / "b.onnx", make.statue())
+    replay = match.play_match([a, b], 1, tmp_path / "logs", say=lambda *_: None, names=("Red", None))
+    assert len(replay.meta["rounds"]) >= 5 and match.verify(replay) == ("EXACT", [], [])
+    assert [e["name"] for e in replay.meta["entries"]] == ["Red", "b"]
 
 
 # --- refused with a message
@@ -79,7 +78,6 @@ def test_model_match_is_recorded_and_verified(tmp_path):
 v = helper.make_tensor_value_info
 BAD = {
     "garbage": (b"this is not a model" * 50, "not a readable ONNX"),
-    "empty": (b"", "not a readable ONNX|cannot load"),
     "cut off": (make.walker().SerializeToString()[:2000], "not a readable ONNX|cannot load"),
     "wrong input name": (graph([helper.make_node("MatMul", ["x", "z"], ["action"])], ZERO, [v("x", F, [1, OBS_SIZE])]), "input called 'obs'"),
     "wrong output size": (graph([helper.make_node("Identity", ["obs"], ["action"])], (), None, [v("action", F, [1, OBS_SIZE])]), "'action' must have the fixed shape"),
@@ -115,7 +113,7 @@ def test_weights_in_another_file_are_refused(tmp_path):
 def test_model_that_needs_too_much_memory(tmp_path):
     n = helper.make_node
     m = graph([n("ConstantOfShape", ["shape"], ["big"], value=numpy_helper.from_array(np.array([1], np.float32))),
-               n("Cumsum" if False else "CumSum", ["big", "axis"], ["sum"]), n("ReduceMax", ["sum"], ["one"], keepdims=0),
+               n("CumSum", ["big", "axis"], ["sum"]), n("ReduceMax", ["sum"], ["one"], keepdims=0),
                n("MatMul", ["obs", "z"], ["a"]), n("Add", ["a", "one"], ["action"])],
               dict(ZERO, shape=np.array([3_000_000_000], np.int64), axis=np.array(0, np.int64)))
     refused(tmp_path, m, "stopped|failed while running|cannot load")
@@ -144,43 +142,44 @@ def test_slow_model_runs_out_of_thinking_time(tmp_path, monkeypatch):
     refused(tmp_path, m, "thinking time|in a row")
 
 
-# --- the ZIP around it
+# --- the file itself
 
-def zipped(path, **files):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in files.items():
-            z.writestr(name.replace("__", "."), data)
-    return path
-
-
-OK = json.dumps(dict(competitor="a", robot="b", standard=make.latest()[0]))
-
-
-@pytest.mark.parametrize("files, word", [
-    (dict(manifest__json=OK), "model.onnx is missing"),
-    (dict(model__onnx=b"x"), "manifest.json is missing"),
-    (dict(manifest__json=OK, model__onnx=b"x", controller__py="print()"), "only manifest.json and model.onnx"),
-    (dict(manifest__json="{", model__onnx=b"x"), "not valid JSON"),
-    (dict(manifest__json='{"robot": "b"}', model__onnx=b"x"), "'competitor'"),
-    (dict(manifest__json='{"competitor": "a", "robot": "b", "standard": "v99"}', model__onnx=b"x"), "v99"),
-])
-def test_bad_zips(tmp_path, files, word):
-    with pytest.raises(EntryError, match=word):
-        load_entry(zipped(tmp_path / "z.zip", **files), tmp_path / "o", models_only=True)
-
-
-def test_oversized_model(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name, data, word", [
+    ("a.zip", b"PK\x03\x04....", "ZIP"), ("a.pt", b"PK\x03\x04....", "ZIP"), ("a.onnx", b"", "empty"),
+    ("a.onnx", b"0" * 1001, "too large")])
+def test_wrong_files_are_named_in_the_message(tmp_path, monkeypatch, name, data, word):
     monkeypatch.setattr("sumo.entry.MAX_MODEL", 1000)
-    with pytest.raises(EntryError, match="larger than"):
-        load_entry(zipped(tmp_path / "z.zip", manifest__json=OK, model__onnx=b"0" * 1001), tmp_path / "o", models_only=True)
+    (tmp_path / name).write_bytes(data)
+    with pytest.raises(EntryError, match=word) as e:
+        load_entry(tmp_path / name, tmp_path / "o")
+    assert name in str(e.value)
 
 
-def test_python_entries_cannot_be_submitted(tmp_path):
-    with pytest.raises(EntryError):
-        load_entry(sim.ROOT / "entries/shovel", tmp_path / "o", models_only=True)
+def test_missing_file(tmp_path):
+    with pytest.raises(EntryError, match="no such file"):
+        load_entry(tmp_path / "friend.onnx", tmp_path / "o")
+
+
+def test_check_warns_about_the_standard(tmp_path):
+    good = make.write(tmp_path / "good.onnx", make.statue())
+    assert match.inspect(good)[1] == []
+    other = make.write(tmp_path / "other.onnx", make.statue(), "v99")
+    assert "v99" in " ".join(match.inspect(other)[1])
+    bare = tmp_path / "bare.onnx"
+    onnx.save(make.statue(), bare)
+    assert match.inspect(bare)[1]
 
 
 def test_models_never_run_outside_the_sandbox(tmp_path):
-    a = make.write(tmp_path / "a.zip", make.statue(), "S")
+    a = make.write(tmp_path / "a.onnx", make.statue())
     with pytest.raises(sandbox.SandboxError):
         match.play_match([a, a], isolated=False, log_dir=tmp_path)
+
+
+def test_export_gives_the_same_answers(tmp_path):
+    torch = pytest.importorskip("torch")
+    sys.path.insert(0, str(sim.ROOT / "train"))
+    from policy import Actor, export
+    torch.manual_seed(3)
+    assert export(Actor(), tmp_path / "m.onnx") < 1e-4
+    assert match.inspect(tmp_path / "m.onnx")[1] == []

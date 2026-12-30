@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Robo-Rumble</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="arena"></canvas>
+<canvas id="hud"></canvas>
+<div id="lobby">
+  <p class="event">Robo-Rumble</p>
+  <h1><span id="red"></span><small>vs</small><span id="blue"></span></h1>
+  <button id="start" disabled>Loading</button>
+  <p id="note"></p>
+</div>
+<nav id="bar" hidden>
+  <button id="pause" title="Space">Pause</button>
+  <span id="jump"></span>
+  <button id="camera" title="C">Camera: auto</button>
+  <button id="sound" title="M">Sound on</button>
+  <button id="full" title="F">Full screen</button>
+</nav>
+<script type="module" src="main.js"></script>
+</body>
+</html>

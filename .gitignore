@@ -2,6 +2,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+MUJOCO_LOG.TXT
 # results, submissions and accounts: never publish these
 matches/
 data/

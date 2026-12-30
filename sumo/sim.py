@@ -18,7 +18,7 @@ RULES = dict(
     shrink_end=50.0,       # s, the legal ring has shrunk to nothing
     down_seconds=3.0,      # s on your side or back = lost round
     down_up=0.5,           # "down" when tilted more than 60 degrees
-    timestep=0.002, substeps=10,   # 50 Hz control
+    timestep=0.004, substeps=5,   # 50 Hz control
     speed_taper=0.2,       # the last 20% before top speed: motor torque fades to zero
 )
 CONTROL_DT = RULES["timestep"] * RULES["substeps"]
@@ -35,6 +35,10 @@ STARTS = [
 ]
 # Small seeded changes on top, the same for both robots.
 JITTER = dict(distance=0.05, sideways=0.05, heading=0.08, joints=0.03)
+
+
+# MuJoCo's own alarms for impossible positions, speeds or accelerations
+UNSTABLE = [int(getattr(mujoco.mjtWarning, f"mjWARN_BADQ{x}")) for x in ("POS", "VEL", "ACC")]
 
 
 def ring_radius(t):
@@ -55,6 +59,8 @@ def _robot(visual):
             # The original is frictionless between bodies, which makes pushing slippery.
             geom.condim = 3
             geom.friction[0] = ROBOT.body_friction
+        else:
+            geom.condim = 3     # feet: sliding friction only; the original also resists rolling
     if not visual:
         for mesh in list(spec.meshes):
             spec.delete(mesh)
@@ -207,6 +213,9 @@ class Arena:
             self.last[side][:] = targets[side]
         self.advance(after_substep)
         self.steps += 1
+        if self.data.warning.number[UNSTABLE].any():     # the physics broke down: a draw, nobody's fault
+            self.result = ([0, 1], "physics fault")
+            return self.result
         radius = ring_radius(self.time)
         out, floored = [], []
         for side in range(2):
@@ -243,6 +252,14 @@ def clean_action(action):
     return np.clip(a, JOINT_LOW, JOINT_HIGH)
 
 
+def _processor():
+    try:
+        with open("/proc/cpuinfo") as f:
+            return next(line.split(":", 1)[1].strip() for line in f if line.startswith("model name"))
+    except (OSError, StopIteration):
+        return platform.processor() or "unknown"
+
+
 @lru_cache(maxsize=1)
 def environment():
     """What a result depends on besides the entries, and a hash of it."""
@@ -251,7 +268,7 @@ def environment():
     mujoco.mj_saveModel(m, None, buf)
     info = dict(
         python=platform.python_version(), mujoco=mujoco.__version__, numpy=np.__version__,
-        machine=platform.machine(), system=platform.system(), libc=" ".join(platform.libc_ver()),
+        processor=_processor(), machine=platform.machine(), system=platform.system(), libc=" ".join(platform.libc_ver()),
         robot=ACTIVE, rules=RULES, starts=STARTS, jitter=JITTER, model_sha256=hashlib.sha256(buf.tobytes()).hexdigest(),
         sim_sha256=hashlib.sha256((ROOT / "sumo/sim.py").read_bytes()).hexdigest(),
         robot_sha256=hashlib.sha256((ROOT / f"robots/{ACTIVE}.json").read_bytes()).hexdigest())

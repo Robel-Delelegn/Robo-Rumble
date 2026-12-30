@@ -1,0 +1,28 @@
+@font-face { font-family: Barlow; font-weight: 500; src: url(vendor/barlow-condensed-latin-500-normal.woff2); }
+@font-face { font-family: Barlow; font-weight: 700; src: url(vendor/barlow-condensed-latin-700-normal.woff2); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #08090b; color: #f2f3f5; font: 500 20px Barlow, sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hud { pointer-events: none; }
+#lobby { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  padding-bottom: 9vh; text-align: center; background: linear-gradient(transparent 35%, rgb(8 9 11 / .88)); }
+#lobby[hidden] { display: none; }
+.event { margin: 0; font-size: 26px; color: #c9ccd2; }
+h1 { margin: .1em 0 .4em; font-size: clamp(44px, 8vw, 120px); line-height: 1; font-weight: 700;
+  display: flex; gap: .35em; align-items: baseline; flex-wrap: wrap; justify-content: center; }
+h1 small { font-size: .4em; font-weight: 500; color: #c9ccd2; }
+#red { color: #ff5a4d; } #blue { color: #5b9dff; }
+button { font: inherit; color: inherit; background: rgb(24 27 33 / .85); border: 1px solid #454b57; border-radius: 6px;
+  padding: 6px 14px; cursor: pointer; }
+button:hover { background: #2c313b; } button:focus-visible { outline: 3px solid #ffd35c; outline-offset: 2px; }
+button:disabled { opacity: .55; cursor: default; }
+#start { font-size: 34px; font-weight: 700; padding: 12px 64px; background: #f2f3f5; color: #0b0c0f; border: 0; }
+#start:hover:enabled { background: #ffd35c; }
+#note { min-height: 1.4em; margin: 16px 0 0; color: #c9ccd2; }
+#bar { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+  font-size: 17px; transition: opacity .3s; }
+#bar[hidden] { display: none; }
+#bar.quiet { opacity: 0; }
+#bar:focus-within { opacity: 1; }
+#jump { display: inline-flex; gap: 4px; }
+#jump .now { background: #f2f3f5; color: #0b0c0f; }

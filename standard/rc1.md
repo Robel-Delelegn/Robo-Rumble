@@ -104,7 +104,7 @@ Written by `./play standard`; do not edit by hand.
 |  |  |
 |---|---|
 | Simulator | MuJoCo 3.9.0 |
-| Timestep (s) | 0.002 |
+| Timestep (s) | 0.004 |
 | Control rate (Hz) | 50.0 |
 | Gravity (m/s²) | -9.81 |
 | Ring radius (m) | 1.5 |
@@ -140,4 +140,4 @@ Written by `./play standard`; do not edit by hand.
 | Sides | swapped every round |
 | Loses | body centre outside the legal ring, knocked over, or forfeit |
 | Knocked over | tilted more than 60 degrees for 3.0 s |
-| Draw | both lose in the same control step |
+| Draw | both lose in the same control step, or the physics breaks down |

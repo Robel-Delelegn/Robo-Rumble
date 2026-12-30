@@ -1,13 +1,11 @@
-"""Writes small ONNX entries for trying out the platform. They are NOT trained fighters.
+"""Writes small ONNX fighters for trying out the platform. They are NOT trained fighters.
 
-  statue.zip   stands still, whatever happens
-  walker.zip   a fixed walking rhythm that steers towards the opponent; uses the optional memory
+  statue.onnx   stands still, whatever happens
+  walker.onnx   a fixed walking rhythm that steers towards the opponent; uses the optional memory
 
 Usage: .venv/bin/python tools/make_test_models.py [output folder]
 """
-import json
 import sys
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +14,8 @@ from onnx import TensorProto, helper, numpy_helper
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sumo import kit  # noqa: E402
-from sumo.robot import OBS_LAYOUT, OBS_SIZE, STAND  # noqa: E402
+from sumo.match import STANDARD_KEY  # noqa: E402
+from sumo.robot import OBS_SIZE, STAND, obs_slice  # noqa: E402
 from sumo.standard import latest  # noqa: E402
 
 FLOAT = TensorProto.FLOAT
@@ -58,9 +57,7 @@ def walker(speed=0.9, height=0.22, freq=2.5, harmonics=6):
         return np.linalg.lstsq(basis, np.array(joints), rcond=None)[0]
     straight = fit(0.0)
     turning = (fit(1.0) - fit(-1.0)) / 2
-    at, first = 0, {}
-    for name, n, _ in OBS_LAYOUT:
-        first[name], at = at, at + n
+    ahead = obs_slice("opp_rel").start
     ks = np.arange(1, harmonics + 1)
     # columns: sin 1..H, cos 1..H (the fit has them interleaved, after the constant)
     pick = [1 + 2 * (k - 1) for k in ks] + [2 + 2 * (k - 1) for k in ks]
@@ -80,23 +77,21 @@ def walker(speed=0.9, height=0.22, freq=2.5, harmonics=6):
         n("Mul", ["turn1", "t"], ["steer"]), n("Add", ["go", "steer"], ["action"])]
     return model(nodes, dict(
         tick=[[2 * np.pi * freq * kit.DT]], waves=[ks], straight=straight[pick], straight0=straight[:1],
-        turning=turning[pick], turning0=turning[:1], idx_ahead=[first["opp_rel"]], idx_left=[first["opp_rel"] + 1],
+        turning=turning[pick], turning0=turning[:1], idx_ahead=[ahead], idx_left=[ahead + 1],
         tiny=[[1e-3]], gain=[[4.0]], lo=np.float32(-1.5), hi=np.float32(1.5)), state=1)
 
 
-def write(path, m, robot, competitor="Test", standard=None, **extra):
-    """An entry ZIP. m: a model, or raw bytes."""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("manifest.json", json.dumps(dict(
-            competitor=competitor, robot=robot, standard=standard or latest()[0])))
-        z.writestr("model.onnx", m if isinstance(m, bytes) else m.SerializeToString())
-        for name, data in extra.items():
-            z.writestr(name.replace("__", "."), data)
+def write(path, m, standard=None):
+    """Save as a fighter. m: a model, or raw bytes."""
+    if not isinstance(m, bytes):
+        onnx.helper.set_model_props(m, {STANDARD_KEY: standard or latest()[0]})
+        m = m.SerializeToString()
+    Path(path).write_bytes(m)
     return path
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "data/test_models")
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "runs/test_models")
     out.mkdir(parents=True, exist_ok=True)
-    print(write(out / "statue.zip", statue(), "Statue"))
-    print(write(out / "walker.zip", walker(), "Walker"))
+    print(write(out / "statue.onnx", statue()))
+    print(write(out / "walker.onnx", walker()))

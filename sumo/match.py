@@ -1,4 +1,5 @@
 """Playing, recording and verifying matches."""
+import copy
 import datetime
 import io
 import json
@@ -18,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from . import sandbox, sim, standard
-from .entry import load_entry
+from .entry import clean_name, load_entry
 from .robot import OBS_SIZE, ROBOT, STAND
 
 STANDARD_KEY = "robo_rumble_standard"     # name of the ONNX metadata entry
@@ -205,8 +206,14 @@ class Replay:
         self.meta, self.actions = meta, actions
 
     def save(self, path):
+        """The file may be shown to the opponent, so it holds no error texts and no file hashes."""
+        meta = copy.deepcopy(self.meta)
+        for e in meta["entries"]:
+            e.pop("sha256", None)
+        for r in meta["rounds"]:
+            r["private_errors"] = [e and "see the log beside the replay" for e in r["private_errors"]]
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("match.json", json.dumps(self.meta, indent=1))
+            z.writestr("match.json", json.dumps(meta, indent=1))
             for i, a in enumerate(self.actions):
                 b = io.BytesIO()
                 np.save(b, a.astype("<f8"), allow_pickle=False)
@@ -401,41 +408,49 @@ def inspect(source, name=None):
 
 
 def verify(replay):
-    """Re-simulate from the recorded actions. Returns (problems, notes)."""
-    meta, problems, notes = replay.meta, [], []
+    """Compute a recorded match again from its actions. Returns (level, problems, notes):
+
+    EXACT        every round ends in exactly the same state, to the last digit
+    SAME RESULT  small differences in the numbers, as another processor may cause, but every
+                 round has the same winner
+    FAILED       the record contradicts itself or the rounds come out differently
+    """
+    meta, problems, notes, exact = replay.meta, [], [], True
     if meta.get("format") != 2:
-        return ["recorded by an older version of the platform; it cannot be checked any more"], []
-    here, there = sim.environment(), meta["environment"]
-    if here["hash"] != there.get("hash"):
-        changed = [k for k in here if k != "hash" and here[k] != there.get(k)]
-        notes.append("recorded in a different environment: " + ", ".join(changed or ["hash only"]))
+        return "FAILED", ["recorded by an older version; it cannot be checked any more"], []
+    here, there = json.loads(json.dumps([sim.environment(), meta["environment"]]))
+    changed = [k for k in here if k != "hash" and here[k] != there.get(k)]
+    if changed:
+        notes.append("recorded with a different " + ", ".join(changed))
     if (meta.get("standard") or {}).get("hash") != standard.stamp()["hash"]:
-        notes.append("played under a different version of the standard")
+        notes.append("played under another version of the standard")
     for i, r in enumerate(meta["rounds"]):
         tag = f"round {i + 1}: "
-        if r["seed"] != round_seed(meta["seed"], i) or r["sides"] != ([0, 1] if i % 2 == 0 else [1, 0]) or r["start_index"] != start_index(i):
+        if (r["seed"], r["sides"], r["start_index"]) != (
+                round_seed(meta["seed"], i), [0, 1] if i % 2 == 0 else [1, 0], start_index(i)):
             problems.append(tag + "seed, start or sides do not follow from the match seed")
+        if len(replay.actions[i]) != r["steps"]:
+            problems.append(tag + "the number of recorded actions is wrong")
         for arena, _ in replay_round(replay, i):
             pass
-        if arena.steps != r["steps"] or len(replay.actions[i]) != r["steps"]:
-            problems.append(tag + "different length")
-        if arena.state_hash() != r["final_state"]:
-            problems.append(tag + "different final state")
+        if arena.steps != r["steps"] or arena.state_hash() != r["final_state"]:
+            exact = False
+            notes.append(tag + "the numbers differ from the recording")
         if r["forfeit"]:
-            notes.append(tag + "ended by forfeit, which physics cannot confirm")
+            notes.append(tag + "decided because a model failed, which physics cannot confirm")
             if arena.result is not None:
-                problems.append(tag + "recorded as forfeit, but the round was already decided")
-        elif arena.result is None:
-            problems.append(tag + "no result in the re-simulation")
+                problems.append(tag + "recorded as a failed model, but the round was already decided")
         else:
-            losers = [k for k in (0, 1) if r["sides"][k] in arena.result[0]]
-            winner = None if len(losers) == 2 else 1 - losers[0]
-            if (winner, arena.result[1]) != (r["winner"], r["reason"]):
-                problems.append(tag + "different result")
+            losers = [k for k in (0, 1) if arena.result and r["sides"][k] in arena.result[0]]
+            winner = 1 - losers[0] if len(losers) == 1 else None
+            if arena.result is None or winner != r["winner"] or (exact and arena.result[1] != r["reason"]):
+                problems.append(tag + "comes out differently")
+    if not exact and not changed:
+        problems.append("same software and processor, but not the same numbers")
     if _undecided(meta["rounds"]) and not any(r["forfeit"] for r in meta["rounds"]):
         problems.append("match stopped before it was decided")
     if not meta["rounds"] or any(not _undecided(meta["rounds"][:n]) for n in range(len(meta["rounds"]))):
         problems.append("wrong number of rounds")
     if meta["score"] != _score(meta["rounds"]) or meta["winner"] != _match_winner(meta["rounds"]):
         problems.append("match score does not add up")
-    return problems, notes
+    return "FAILED" if problems else "EXACT" if exact else "SAME RESULT", problems, notes

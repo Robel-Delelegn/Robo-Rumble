@@ -77,7 +77,7 @@ def current():
             rounds=match.ROUNDS, winner="most rounds won", sudden_death_rounds_if_level=match.SUDDEN_DEATH,
             sides="swapped every round", loses="body centre outside the legal ring, knocked over, or forfeit",
             knocked_over=f"tilted more than 60 degrees for {r['down_seconds']} s",
-            draw="both lose in the same control step"),
+            draw="both lose in the same control step, or the physics breaks down"),
         model_sha256=sim.environment()["model_sha256"],
         files={f: hashlib.sha256((sim.ROOT / f).read_bytes()).hexdigest() for f in COVERED})
     return json.loads(json.dumps(spec))

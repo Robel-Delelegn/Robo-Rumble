@@ -22,7 +22,7 @@ def attack(tmp_path, code, steps=1):
         "\nclass Controller:\n  def reset(self, info): pass\n  def act(self, obs):\n    attack()\n    return [0]*12\n")
     log = tmp_path / "log.txt"
     started = time.monotonic()
-    r = match.Remote(Entry("x", "x", "", folder, "", "python"), log, tmp_path)
+    r = match.Remote(Entry("x", "", folder, "", "python"), log, tmp_path)
     crash = None
     try:
         r.ready()
@@ -66,7 +66,7 @@ def test_the_opponent_is_invisible(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     (other / "model.onnx").write_text("SECRET-WEIGHTS")
-    rival = match.Remote(Entry("y", "y", "", other, "", "python"), tmp_path / "l2", tmp_path)
+    rival = match.Remote(Entry("y", "", other, "", "python"), tmp_path / "l2", tmp_path)
     try:
         log, _, _ = attack(tmp_path, """
 found = []

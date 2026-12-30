@@ -18,6 +18,6 @@
  "feet": ["FL", "FR", "RL", "RR"],
  "body_friction": 0.5,
  "start_distance_m": 0.85,
- "tint_materials": ["gray", "white"],
+ "tint_materials": ["gray"],
  "sparring": ["bulldozer", "flanker", "anchor", "shovel"]
 }

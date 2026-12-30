@@ -1,5 +1,9 @@
+# to check, fight and watch
 mujoco==3.9.0
 numpy==2.6.0
+onnx==1.24.0
+onnxruntime==1.32.0
 gymnasium==1.4.0
-pillow==13.0.0
+# to run the tests
 pytest==9.2.0
+pytest-xdist

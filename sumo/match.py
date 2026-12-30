@@ -1,0 +1,355 @@
+"""Playing, recording and verifying matches."""
+import datetime
+import io
+import json
+import os
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+import numpy as np
+
+from . import kit, sandbox, sim, standard
+from .entry import load_entry
+
+START_LIMIT = 30.0     # s for importing and creating the controller
+RESET_LIMIT = 10.0     # s for reset()
+STEP_LIMIT = 0.1       # s for one act()
+MAX_MISSES = 50        # misses in a row = forfeit
+ROUND_BUDGET = 30.0    # s for all act() calls of one round together
+LOG_KEEP, LOG_MAX = 200_000, 20_000_000    # bytes printed
+WINS, MAX_ROUNDS = 2, 5
+
+
+class Crash(Exception):
+    pass
+
+
+class Remote:
+    """A controller in its own process, isolated by sandbox.py unless isolated=False."""
+
+    def __init__(self, entry, log_path, home, isolated=True):
+        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        if isolated:
+            self.proc = sandbox.launch(entry.folder, **pipes)
+        else:
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
+                   "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+            # -I: ignore PYTHONPATH. -u: keep everything printed, also when it is stopped.
+            self.proc = subprocess.Popen(
+                [sys.executable, "-I", "-u", "-B", str(sim.ROOT / "sumo/worker.py"),
+                 str(sim.ROOT / "sumo/kit.py"), str(entry.folder)],
+                cwd=entry.folder, env=env, start_new_session=True, **pipes)
+        self.logger = threading.Thread(target=self._keep_log, args=(log_path,), daemon=True)
+        self.logger.start()
+        os.set_blocking(self.proc.stdout.fileno(), False)
+        self.buf = b""
+        self.waiting = True      # an answer is still owed
+        self.misses = 0
+        self.used = self.took = 0.0
+
+    def _keep_log(self, path):
+        """Save the first LOG_KEEP bytes of what it prints; stop listening after LOG_MAX."""
+        seen = 0
+        with open(path, "wb") as f:
+            while seen < LOG_MAX:
+                data = self.proc.stderr.read(65536)
+                if not data:
+                    return
+                if seen < LOG_KEEP:
+                    f.write(data[:LOG_KEEP - seen])
+                    if seen + len(data) >= LOG_KEEP:
+                        f.write(b"\n[log cut off here]\n")
+                    f.flush()
+                seen += len(data)
+        self.proc.stderr.close()
+
+    def _receive(self, deadline):
+        """One answer, or None when the deadline passes."""
+        fd = self.proc.stdout.fileno()
+        while True:
+            if len(self.buf) >= 5:
+                kind, size = struct.unpack("<cI", self.buf[:5])
+                if kind not in (b"K", b"A") or size > 8000:
+                    raise Crash("sent garbage")
+                if len(self.buf) >= 5 + size:
+                    body, self.buf = self.buf[5:5 + size], self.buf[5 + size:]
+                    self.waiting = False
+                    return kind, body
+            left = deadline - time.monotonic()
+            if not select.select([fd], [], [], max(0.0, left))[0]:
+                return None
+            data = os.read(fd, 65536)
+            if not data:
+                raise Crash("controller stopped (see its log)")
+            self.buf += data
+
+    def _send(self, kind, body):
+        try:
+            self.proc.stdin.write(struct.pack("<cI", kind, len(body)) + body)
+        except OSError:
+            raise Crash("controller stopped (see its log)") from None
+        self.waiting = True
+
+    def ready(self):
+        if self._receive(time.monotonic() + START_LIMIT) is None:
+            raise Crash("took too long to start")
+
+    def reset(self, info):
+        # A late answer from the previous round may still be due.
+        if self.waiting and self._receive(time.monotonic() + RESET_LIMIT) is None:
+            raise Crash("stopped responding")
+        self._send(b"R", json.dumps(info).encode())
+        if self._receive(time.monotonic() + RESET_LIMIT) is None:
+            raise Crash("reset() took too long")
+        self.misses, self.used = 0, 0.0
+
+    def ask(self, obs):
+        """Send an observation, unless the controller is still busy with an older one."""
+        self.deadline = time.monotonic() + STEP_LIMIT
+        self.late, self.pending = self.waiting, obs
+        if not self.waiting:
+            self._send(b"O", struct.pack(f"<{len(obs)}d", *obs))
+
+    def answer(self):
+        """The action, or None for a miss."""
+        got = self._receive(self.deadline)
+        if got and self.late:
+            # That was the answer to an old question: drop it and ask again.
+            self._send(b"O", struct.pack(f"<{len(self.pending)}d", *self.pending))
+            got = self._receive(self.deadline)
+        action = None
+        if got:
+            if got[0] != b"A":
+                raise Crash("sent garbage")
+            if len(got[1]) == 96:
+                action = sim.clean_action(struct.unpack("<12d", got[1]))
+        self.used += self.took
+        if self.used > ROUND_BUDGET:
+            raise Crash(f"used more than {ROUND_BUDGET:.0f} s of thinking time in one round")
+        self.misses = 0 if action is not None else self.misses + 1
+        if self.misses >= MAX_MISSES:
+            raise Crash(f"{MAX_MISSES} missed or invalid actions in a row")
+        return action
+
+    def close(self):
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+        self.logger.join(5)
+
+
+def wait_for_answers(remotes):
+    """Wait for all of them together, noting how long each took, so that nobody is
+    charged for the time the other one needed."""
+    started = time.monotonic()
+    open_ = {}
+    for r in remotes:
+        r.took = STEP_LIMIT
+        open_[r.proc.stdout.fileno()] = r
+    while open_:
+        left = started + STEP_LIMIT - time.monotonic()
+        ready = select.select(list(open_), [], [], max(0.0, left))[0]
+        for fd in ready:
+            r = open_.pop(fd)
+            r.took = STEP_LIMIT if r.late else time.monotonic() - started
+        if not ready and left <= 0:
+            return
+
+
+class Replay:
+    """meta (names, hashes, seeds, results) plus every action, in one .sumo file (a ZIP)."""
+
+    def __init__(self, meta, actions):
+        self.meta, self.actions = meta, actions
+
+    def save(self, path):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("match.json", json.dumps(self.meta, indent=1))
+            for i, a in enumerate(self.actions):
+                b = io.BytesIO()
+                np.save(b, a.astype("<f8"), allow_pickle=False)
+                z.writestr(f"round{i + 1}.npy", b.getvalue())
+
+    @classmethod
+    def load(cls, path):
+        with zipfile.ZipFile(path) as z:
+            meta = json.loads(z.read("match.json"))
+            actions = [np.load(io.BytesIO(z.read(f"round{i + 1}.npy")), allow_pickle=False)
+                       for i in range(len(meta["rounds"]))]
+        for a in actions:
+            if a.ndim != 3 or a.shape[1:] != (2, 12) or len(a) > sim.MAX_STEPS:
+                raise ValueError("replay has malformed actions")
+        return cls(meta, actions)
+
+
+def round_seed(match_seed, index):
+    return int(np.random.SeedSequence([match_seed, index]).generate_state(1)[0])
+
+
+def replay_round(replay, index):
+    """Re-simulate a recorded round from its seed and actions; yields (arena, step)."""
+    r = replay.meta["rounds"][index]
+    arena = sim.Arena()
+    arena.reset(r["seed"])
+    yield arena, 0
+    for i, targets in enumerate(replay.actions[index]):
+        if arena.result is not None:
+            break
+        arena.step(targets)
+        yield arena, i + 1
+
+
+def _score(rounds):
+    return [sum(r["winner"] == k for r in rounds) for k in (0, 1)]
+
+
+def _match_winner(rounds):
+    a, b = _score(rounds)
+    return None if a == b else int(b > a)
+
+
+def play_match(sources, seed=0, log_dir=None, view=None, say=print, isolated=True, prepare=None):
+    """Play best of 3. Returns a Replay. sources: two entry folders or ZIPs.
+
+    prepare(entries) is called before anything runs and may raise to stop the match."""
+    if isolated:
+        sandbox.check()     # a broken sandbox must stop the match, not make someone forfeit
+    with tempfile.TemporaryDirectory(prefix="sumo_") as tmp:
+        tmp = Path(tmp)
+        entries = [load_entry(s, tmp / f"entry{k}") for k, s in enumerate(sources)]
+        if prepare:
+            prepare(entries)
+        log_dir = Path(log_dir or tmp)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        remotes, dead = [], [None, None]
+        rounds, actions = [], []
+        try:
+            for k in (0, 1):
+                (tmp / f"home{k}").mkdir()
+                remotes.append(Remote(entries[k], log_dir / f"log_{'AB'[k]}.txt", tmp / f"home{k}", isolated))
+            for k in (0, 1):
+                try:
+                    remotes[k].ready()
+                except Crash as e:
+                    dead[k] = str(e)
+            arena = sim.Arena()
+            while max(_score(rounds)) < WINS and len(rounds) < MAX_ROUNDS:
+                r, a = _play_round(arena, remotes, dead, len(rounds), seed, rounds, view,
+                                   [e.name for e in entries])
+                rounds.append(r)
+                actions.append(a)
+                who = "draw" if r["winner"] is None else f"{entries[r['winner']].name} ({'AB'[r['winner']]}) wins"
+                notes = "".join(f"; {entries[k].name}: {r['misses'][k]} missed steps" for k in (0, 1) if r["misses"][k])
+                say(f"  round {len(rounds)}: {who} - {r['reason']} after {r['steps'] * sim.CONTROL_DT:.1f} s{notes}")
+                if all(dead):
+                    break
+        finally:
+            for remote in remotes:
+                remote.close()
+        meta = dict(format=1, created=datetime.datetime.now().isoformat(timespec="seconds"),
+                    entries=[dict(name=e.name, author=e.author, sha256=e.sha256) for e in entries],
+                    seed=seed, isolated=isolated, standard=standard.stamp(),
+                    environment=sim.environment(), rounds=rounds, score=_score(rounds),
+                    winner=_match_winner(rounds))
+        return Replay(meta, actions)
+
+
+def _play_round(arena, remotes, dead, index, match_seed, rounds, view, names):
+    seed = round_seed(match_seed, index)
+    sides = [0, 1] if index % 2 == 0 else [1, 0]     # sides[k] = side of entry k
+    arena.reset(seed)
+    score = _score(rounds)
+    for k in (0, 1):
+        if dead[k] is None:
+            try:
+                remotes[k].reset(dict(round=index + 1, score=[score[k], score[1 - k]]))
+            except Crash as e:
+                dead[k] = str(e)
+    held = [kit.STAND.copy(), kit.STAND.copy()]       # by side
+    log, misses, missed = [], [0, 0], [[], []]
+    while arena.result is None and not any(dead):
+        observations = [arena.observe(sides[k]) for k in (0, 1)]
+        for call in ("ask", "answer"):
+            if call == "answer":
+                wait_for_answers([remotes[k] for k in (0, 1) if dead[k] is None])
+            for k in (0, 1):
+                if dead[k] is None:
+                    try:
+                        if call == "ask":
+                            remotes[k].ask(observations[k])
+                        else:
+                            action = remotes[k].answer()
+                            if action is None:
+                                misses[k] += 1
+                                missed[k].append(arena.steps)
+                            else:
+                                held[sides[k]] = action
+                    except Crash as e:
+                        dead[k] = str(e)
+        if any(dead):
+            break
+        log.append(np.array(held))
+        arena.step(log[-1])
+        if view and not view.show(arena, sides[0] == 1,
+                                  f"{names[0]} (red) {score[0]} : {score[1]} {names[1]} (blue)   round {index + 1}"):
+            view = None
+    if any(dead):
+        losers = [k for k in (0, 1) if dead[k]]
+        reason = "forfeit: " + "; ".join(f"{names[k]} {dead[k]}" for k in losers)
+    else:
+        losing_sides, reason = arena.result
+        losers = [k for k in (0, 1) if sides[k] in losing_sides]
+    winner = None if len(losers) == 2 else 1 - losers[0]
+    result = dict(seed=seed, sides=sides, winner=winner, reason=reason, forfeit=bool(any(dead)),
+                  steps=arena.steps, misses=misses, missed_steps=missed, final_state=arena.state_hash())
+    return result, np.array(log).reshape(-1, 2, 12)
+
+
+def verify(replay):
+    """Re-simulate from the recorded actions. Returns (problems, notes)."""
+    meta, problems, notes = replay.meta, [], []
+    here, there = sim.environment(), meta["environment"]
+    if here["hash"] != there.get("hash"):
+        changed = [k for k in here if k != "hash" and here[k] != there.get(k)]
+        notes.append("recorded in a different environment: " + ", ".join(changed or ["hash only"]))
+    if (meta.get("standard") or {}).get("hash") != standard.stamp()["hash"]:
+        notes.append("played under a different version of the standard")
+    for i, r in enumerate(meta["rounds"]):
+        tag = f"round {i + 1}: "
+        if r["seed"] != round_seed(meta["seed"], i) or r["sides"] != ([0, 1] if i % 2 == 0 else [1, 0]):
+            problems.append(tag + "seed or sides do not follow from the match seed")
+        for arena, _ in replay_round(replay, i):
+            pass
+        if arena.steps != r["steps"] or len(replay.actions[i]) != r["steps"]:
+            problems.append(tag + "different length")
+        if arena.state_hash() != r["final_state"]:
+            problems.append(tag + "different final state")
+        if r["forfeit"]:
+            notes.append(tag + "ended by forfeit, which physics cannot confirm")
+            if arena.result is not None:
+                problems.append(tag + "recorded as forfeit, but the round was already decided")
+        elif arena.result is None:
+            problems.append(tag + "no result in the re-simulation")
+        else:
+            losers = [k for k in (0, 1) if r["sides"][k] in arena.result[0]]
+            winner = None if len(losers) == 2 else 1 - losers[0]
+            if (winner, arena.result[1]) != (r["winner"], r["reason"]):
+                problems.append(tag + "different result")
+    done = max(_score(meta["rounds"])) >= WINS or len(meta["rounds"]) == MAX_ROUNDS
+    if not done and not any(r["forfeit"] for r in meta["rounds"]):
+        problems.append("match stopped before it was decided")
+    if meta["score"] != _score(meta["rounds"]) or meta["winner"] != _match_winner(meta["rounds"]):
+        problems.append("match score does not add up")
+    return problems, notes

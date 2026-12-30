@@ -1,0 +1,16 @@
+# environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+# results, submissions and accounts: never publish these
+matches/
+data/
+*.sumo
+*.mp4
+*.zip
+*.db
+*.db-*
+*.sqlite*
+.env*
+*.key
+*.pem

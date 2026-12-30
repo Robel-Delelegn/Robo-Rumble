@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Runs the platform with this folder's own Python. Usage: ./play match entries/a entries/b
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHONPATH="$here" exec "$here/.venv/bin/python" -m sumo "$@"

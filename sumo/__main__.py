@@ -18,10 +18,10 @@ def new_folder(out, a, b):
     return Path(out) / f"{stamp}_{slug(a)}_vs_{slug(b)}"
 
 
-def play(a, b, seed, out, say=print, isolated=True, names=(None, None)):
+def play(a, b, seed, out, say=print):
     from .match import play_match
-    folder = new_folder(out, names[0] or Path(a).stem, names[1] or Path(b).stem)
-    replay = play_match([a, b], seed, folder, say, isolated, names)
+    folder = new_folder(out, Path(a).stem, Path(b).stem)
+    replay = play_match([a, b], seed, folder, say)
     replay.save(folder / "match.sumo")
     return replay, folder
 
@@ -33,31 +33,51 @@ def headline(replay):
     return f"{names[0]} {m['score'][0]} : {m['score'][1]} {names[1]}  ->  {end}"
 
 
-def check(path):
-    """Print the result of the official check. Returns True if the fighter may compete."""
+def check(path, log=None):
+    """Print the result of the official check. Returns True if the entry may compete."""
     from .entry import EntryError
     from .match import Crash, inspect
     try:
-        info, notes = inspect(path)
-    except EntryError as e:
-        print(f"NOT OK  {e}")
-        return False
-    except Crash as e:
-        print(f"NOT OK  {path}: {e}")
+        info, notes = inspect(path, log)
+    except (EntryError, Crash) as e:
+        print(f"NOT OK  {e}" if isinstance(e, EntryError) else f"NOT OK  {path}: {e}")
+        if log and Path(log).exists() and Path(log).stat().st_size:
+            print(f"        what it printed: {log}")
         return False
     print(f"OK      {path}")
-    if info["opset"]:
-        memory = f", memory of {info['memory']} numbers" if info["memory"] else ""
-        print(f"        {info['numbers']:,} weights, opset {info['opset']}{memory}")
-    print(f"        answers in {info['ms_typical']:.1f} ms, slowest {info['ms_worst']:.1f} ms (limit 100 ms)")
+    team = f", team {info['team']}" if "team" in info else ""
+    print(f"        {info['robot_name']} by {info['competitor']}{team}, {info['size'] / 2**20:.1f} MB")
+    print(f"        listens to {', '.join(info['listening']) or 'nothing'}")
+    print(f"        ready after {info['start_s']:.1f} s; answers in {info['ms_typical']:.1f} ms, "
+          f"slowest {info['ms_worst']:.1f} ms (limit 100 ms)")
     for n in notes:
         print(f"        WARNING: {n}")
     return True
 
 
 def cmd_check(args):
-    if not all([check(p) for p in args.models]):
+    Path("matches").mkdir(exist_ok=True)
+    logs = [Path("matches") / f"check_{slug(Path(p).stem)}.txt" for p in args.entries]
+    if not all([check(p, log) for p, log in zip(args.entries, logs)]):
         sys.exit(1)
+
+
+def cmd_pack(args):
+    from .entry import pack, read_yaml, YAML
+    folder = Path(args.folder)
+    if not (folder / YAML).is_file():
+        sys.exit(f"{folder} has no {YAML}")
+    name = slug(read_yaml((folder / YAML).read_bytes())["robot_name"])
+    target, n = Path(args.out) / f"{name}.zip", 1
+    while target.exists():
+        n += 1
+        target = Path(args.out) / f"{name}-{n}.zip"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pack(folder, target)
+    if not check(target):
+        target.unlink()
+        sys.exit("No ZIP was written: fix the entry first.")
+    print(f"wrote   {target}")
 
 
 def cmd_fight(args):
@@ -66,11 +86,10 @@ def cmd_fight(args):
     print(f"{standard.NAME} {standard.require()['name']}")
     if not all([check(p) for p in (args.a, args.b)]):
         sys.exit("The fight did not start: fix the file marked NOT OK.")
-    names = args.names or [None, None]
     seed = secrets.randbelow(2**31) if args.seed is None else args.seed
-    folder = new_folder(args.out, names[0] or Path(args.a).stem, names[1] or Path(args.b).stem)
+    folder = new_folder(args.out, Path(args.a).stem, Path(args.b).stem)
     show = Show()
-    replay = show.fight([args.a, args.b], names, seed, folder, window=not args.no_window)
+    replay = show.fight([args.a, args.b], seed, folder, window=not args.no_window)
     if replay is None:
         sys.exit("The window was closed before the fight started.")
     print(headline(replay))
@@ -82,7 +101,7 @@ def cmd_fight(args):
 
 
 def cmd_match(args):
-    replay, folder = play(args.a, args.b, args.seed, args.out, isolated=not args.no_sandbox)
+    replay, folder = play(args.a, args.b, args.seed, args.out)
     print(headline(replay))
     print(f"replay: {folder / 'match.sumo'}")
 
@@ -95,7 +114,7 @@ def _job(job):
 def cmd_tournament(args):
     from concurrent.futures import ProcessPoolExecutor
     if len(args.entries) < 2:
-        sys.exit("A tournament needs at least two fighters.")
+        sys.exit("A tournament needs at least two entries.")
     out = Path(args.out) / ("tournament_" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     jobs = []
     for n, (i, j) in enumerate(itertools.combinations(range(len(args.entries)), 2)):
@@ -113,7 +132,7 @@ def cmd_tournament(args):
                 key = "drawn" if meta["winner"] is None else "won" if meta["winner"] == k else "lost"
                 row[key] += 1
                 row["points"] += {"won": 3, "drawn": 1, "lost": 0}[key]
-    lines = [f"{'fighter':32}{'points':>7}{'won':>5}{'drawn':>6}{'lost':>5}{'rounds +/-':>11}"]
+    lines = [f"{'entry':32}{'points':>7}{'won':>5}{'drawn':>6}{'lost':>5}{'rounds +/-':>11}"]
     for e, r in sorted(table.items(), key=lambda x: (-x[1]["points"], -x[1]["rounds"])):
         lines.append(f"{e[-31:]:32}{r['points']:7}{r['won']:5}{r['drawn']:6}{r['lost']:5}{r['rounds']:+11}")
     print("\n" + "\n".join(lines))
@@ -161,7 +180,7 @@ def cmd_standard(args):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="./play", description="Robo-Rumble: robot sumo between two trained models")
+    p = argparse.ArgumentParser(prog="./play", description="Robo-Rumble: robot sumo with ROS 2")
     sub = p.add_subparsers(required=True, metavar="command")
 
     def add(name, fn, text, out=False):
@@ -171,40 +190,44 @@ def main():
             c.add_argument("--out", default="matches", help="folder for results")
         return c
 
-    c = add("fight", cmd_fight, "the competition: two .onnx models, five rounds, in a window", True)
-    c.add_argument("a", help="first model (red)"), c.add_argument("b", help="second model (blue)")
-    c.add_argument("--names", nargs=2, metavar=("RED", "BLUE"))
+    c = add("fight", cmd_fight, "the competition: two entries, five rounds, in a window", True)
+    c.add_argument("a", help="first entry, a folder or ZIP"), c.add_argument("b", help="second entry")
     c.add_argument("--seed", type=int, help="repeat the same small start variations (default: random)")
     c.add_argument("--video", action="store_true", help="also save an MP4")
     c.add_argument("--no-window", action="store_true", help="only compute the result")
-    c = add("check", cmd_check, "test whether a model may compete; run this before sending it")
-    c.add_argument("models", nargs="+")
+    c = add("check", cmd_check, "test whether an entry may compete")
+    c.add_argument("entries", nargs="+", help="folders or ZIPs")
+    c = add("pack", cmd_pack, "make the ZIP you send in, and check it")
+    c.add_argument("folder"), c.add_argument("--out", default=".")
     c = add("watch", cmd_watch, "watch a saved fight again")
     c.add_argument("replay")
     c = add("video", cmd_video, "turn a saved fight into an MP4")
     c.add_argument("replay"), c.add_argument("--out")
     c = add("verify", cmd_verify, "compute saved fights again and compare the results")
     c.add_argument("replays", nargs="+")
-    c = add("match", cmd_match, "a quick match without a window; also takes sparring folders", True)
+    c = add("match", cmd_match, "a quick match without a window", True)
     c.add_argument("a"), c.add_argument("b")
     c.add_argument("--seed", type=int, default=0)
-    c.add_argument("--no-sandbox", action="store_true", help="run sparring code without isolation (trusted code only)")
     c = add("tournament", cmd_tournament, "everyone against everyone, without a window", True)
-    c.add_argument("entries", nargs="+", help="models or sparring folders")
+    c.add_argument("entries", nargs="+", help="folders or ZIPs")
     c.add_argument("--matches", type=int, default=2, help="matches per pair")
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 4)))
     c = add("standard", cmd_standard, "check that the code still matches the published standard")
     c.add_argument("action", nargs="?", choices=["check", "update", "declare"], default="check")
+    c = add("test", None, "run the tests; further words go to pytest")
+    if sys.argv[1:2] == ["test"]:
+        import pytest
+        sys.exit(pytest.main([str(Path(__file__).resolve().parent.parent / "tests"), *sys.argv[2:]]))
     args = p.parse_args()
     from .entry import EntryError
-    from .sandbox import SandboxError
+    from .ros import RosError
     from .standard import StandardError
     try:
         args.fn(args)
     except EntryError as e:
-        sys.exit(f"Fighter rejected: {e}")
-    except (SandboxError, StandardError) as e:
+        sys.exit(f"Entry rejected: {e}")
+    except (RosError, StandardError) as e:
         sys.exit(f"Stopped: {e}")
     except KeyboardInterrupt:
         sys.exit("\nStopped.")

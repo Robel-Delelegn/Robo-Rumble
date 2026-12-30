@@ -1,9 +1,12 @@
-# to check, fight and watch
+# The versions are part of the standard: every entry may use these packages in a match.
 mujoco==3.9.0
 numpy==2.6.0
+PyYAML==6.0.5
+opencv-python-headless==5.1.0.95
 onnx==1.24.0
 onnxruntime==1.32.0
+# training
 gymnasium==1.4.0
-# to run the tests
+# tests
 pytest==9.2.0
 pytest-xdist

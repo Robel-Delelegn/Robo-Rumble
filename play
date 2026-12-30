@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
-# Runs the platform with this folder's own Python. Usage: ./play match entries/a entries/b
+# Runs the platform with this folder's own Python and ROS 2 settings. ./play --help lists the commands.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHONPATH="$here" exec "$here/.venv/bin/python" -m sumo "$@"
+if [ ! -x "$here/.venv/bin/python" ]; then
+  echo "Run ./setup.sh once first." >&2
+  exit 1
+fi
+. "$here/ros/env.sh"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/.venv/bin/python" -m sumo "$@"

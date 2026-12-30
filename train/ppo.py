@@ -1,13 +1,15 @@
 """Example training with PPO and self-play. A starting point, not a finished recipe.
 
-  .venv/bin/python train/ppo.py --minutes 20 --name first
+  .venv/bin/python train/ppo.py --minutes 30 --name first
   .venv/bin/python train/ppo.py --minutes 60 --name second --resume runs/first/last.pt
 
-Writes runs/<name>/last.pt and runs/<name>/<name>.onnx, the file you send in.
+Writes runs/<name>/last.pt and runs/<name>/entry, a copy of examples/learned with your model in it.
+The network only gets sensor readings; the critic, which is not part of the entry, gets exact values.
 """
 import argparse
 import copy
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -17,9 +19,9 @@ import torch
 from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from policy import Actor, export  # noqa: E402
+from policy import ENTRY, Actor, Brain, export, observe  # noqa: E402
 from sumo.env import VecSumo  # noqa: E402
-from sumo.robot import OBS_SIZE, ROBOT  # noqa: E402
+from sumo.kit import OBS_SIZE as TRUTH  # noqa: E402
 
 GAMMA, LAMBDA, CLIP, EPOCHS, BATCHES, STEPS = 0.99, 0.95, 0.2, 4, 8, 32
 
@@ -40,12 +42,12 @@ def main():
     out = Path("runs") / args.name
     out.mkdir(parents=True, exist_ok=True)
     opponents = {k: float(v) for k, v in (x.split("=") for x in args.opponents.split(","))}
-    env = VecSumo(args.fights, args.workers, opponents, args.seed)
+    env = VecSumo(Brain, observe.SENSORS, observe.SIZE, 12, args.fights, args.workers, opponents, args.seed)
     me = env.names.index("self") if "self" in env.names else -1
 
     actor = Actor().to(dev)
-    critic = nn.Sequential(nn.Linear(OBS_SIZE, 256), nn.ELU(), nn.Linear(256, 256), nn.ELU(), nn.Linear(256, 1)).to(dev)
-    log_std = nn.Parameter(torch.full((ROBOT.motors,), -0.5, device=dev))
+    critic = nn.Sequential(nn.LayerNorm(TRUTH + observe.SIZE), nn.Linear(TRUTH + observe.SIZE, 256), nn.ELU(), nn.Linear(256, 256), nn.ELU(), nn.Linear(256, 1)).to(dev)
+    log_std = nn.Parameter(torch.full((12,), -0.5, device=dev))
     params = [*actor.net.parameters(), *critic.parameters(), log_std]
     opt = torch.optim.Adam(params, lr=5e-4)
     count = 1e-4
@@ -56,7 +58,11 @@ def main():
         count = saved["count"]
     older = copy.deepcopy(actor)        # the self-play opponent: an earlier version of us
     lr, start, total, stats = 5e-4, time.time(), 0, {n: [0, 0, 0] for n in env.names}
-    obs = torch.tensor(env.obs.copy(), device=dev)
+    obs, truth = (torch.tensor(x.copy(), device=dev) for x in (env.obs, env.truth))
+
+    def value_of(o, t):
+        return critic(torch.cat([((o - actor.mean) / actor.std).clamp(-8, 8), t], -1))[:, 0]
+
     E, shown, saved_at, renewed = args.fights, 0.0, 0.0, 0.0
 
     def save():
@@ -64,7 +70,7 @@ def main():
                    out / "last.pt")
 
     while time.time() - start < args.minutes * 60:
-        O, A, R, D, L, V = [], [], [], [], [], []
+        O, T, A, R, D, L, V = [], [], [], [], [], [], []
         with torch.no_grad():
             flat = obs[:, 0]
             # Running mean and spread of the observations; becomes part of the model.
@@ -76,14 +82,14 @@ def main():
             count = min(total_n, 5e6)
             for _ in range(STEPS):
                 mine = obs[:, 0]
-                mean = actor.raw(mine)
+                mean = actor(mine)
                 raw = mean + log_std.exp() * torch.randn_like(mean)
-                both = torch.stack([actor.to_angles(raw), older(obs[:, 1])], 1)
-                O.append(mine), A.append(raw), V.append(critic(actor.scaled(mine))[:, 0])
+                both = torch.stack([raw, older(obs[:, 1])], 1)
+                O.append(mine), T.append(truth[:, 0]), A.append(raw), V.append(value_of(mine, truth[:, 0]))
                 L.append(torch.distributions.Normal(mean, log_std.exp()).log_prob(raw).sum(-1))
                 kind = env.kind.copy()
-                new, r, done, won = env.step(both.cpu().numpy())
-                obs = torch.tensor(new, device=dev)
+                new, exact, r, done, won = env.step(both.cpu().numpy())
+                obs, truth = torch.tensor(new, device=dev), torch.tensor(exact, device=dev)
                 R.append(torch.tensor(r[:, 0], device=dev)), D.append(torch.tensor(done, device=dev).float())
                 for e in np.flatnonzero(done):
                     s = stats[env.names[kind[e]]]
@@ -91,21 +97,21 @@ def main():
                     s[1] += won[e] < 0
                     s[2] += 1
             total += STEPS * E
-            nxt, gae, adv = critic(actor.scaled(obs[:, 0]))[:, 0], 0, []
+            nxt, gae, adv = value_of(obs[:, 0], truth[:, 0]), 0, []
             for t in reversed(range(STEPS)):
                 after = V[t + 1] if t + 1 < STEPS else nxt
                 gae = R[t] + GAMMA * after * (1 - D[t]) - V[t] + GAMMA * LAMBDA * (1 - D[t]) * gae
                 adv.insert(0, gae)
-        O, A, L, V, adv = map(torch.cat, (O, A, L, V, adv))
+        O, T, A, L, V, adv = map(torch.cat, (O, T, A, L, V, adv))
         ret = adv + V
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         for _ in range(EPOCHS):
             for i in torch.randperm(len(O), device=dev).chunk(BATCHES):
-                dist = torch.distributions.Normal(actor.raw(O[i]), log_std.exp())
+                dist = torch.distributions.Normal(actor(O[i]), log_std.exp())
                 logp = dist.log_prob(A[i]).sum(-1)
                 ratio = (logp - L[i]).exp()
                 gain = torch.min(ratio * adv[i], ratio.clamp(1 - CLIP, 1 + CLIP) * adv[i]).mean()
-                value = (critic(actor.scaled(O[i]))[:, 0] - ret[i]).square().mean()
+                value = (value_of(O[i], T[i]) - ret[i]).square().mean()
                 loss = -gain + 0.5 * value - 0.003 * dist.entropy().sum(-1).mean()
                 opt.zero_grad()
                 loss.backward()
@@ -133,8 +139,10 @@ def main():
             save()
     env.close()
     save()
-    worst = export(copy.deepcopy(actor), out / f"{args.name}.onnx")
-    print(f"wrote {out / (args.name + '.onnx')}; largest difference between PyTorch and ONNX: {worst:.1e} rad")
+    entry = out / "entry"
+    shutil.copytree(ENTRY, entry, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.onnx"))
+    worst = export(copy.deepcopy(actor), entry / "model.onnx")
+    print(f"wrote {entry}; largest difference between PyTorch and ONNX: {worst:.1e}")
 
 
 if __name__ == "__main__":

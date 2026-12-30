@@ -1,5 +1,7 @@
 # Robo-Rumble Standard: rc1
 
+**Superseded by rc2. Kept for reference only: rc1 described model-only entries, which no longer exist.**
+
 Written by `./play standard`; do not edit by hand.
 
 **This is a release candidate and may still change.** Fine for trying out training; wait for v1 before training your final model.

@@ -59,7 +59,7 @@ def scene():
     r = sim.RULES
     return pack(dict(robot=ROBOT.name, parts=parts, bodies=len(bodies), feet=len(ROBOT.feet),
                      ring_radius=r["ring_radius"], ring_height=r["ring_height"],
-                     shrink_start=r["shrink_start"], shrink_end=r["shrink_end"]), *arrays)
+                     wall_distance=r["wall_distance"], wall_height=r["wall_height"]), *arrays)
 
 
 class Forces:

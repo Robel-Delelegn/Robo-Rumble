@@ -1,206 +1,140 @@
 """Playing, recording and verifying matches."""
 import copy
+import ctypes
 import datetime
 import io
 import json
 import os
-import re
-import select
+import resource
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import zipfile
 from pathlib import Path
 
 import numpy as np
 
-from . import sandbox, sim, standard
-from .entry import clean_name, load_entry
-from .robot import OBS_SIZE, ROBOT, STAND
+from . import ros, sensors, sim, standard
+from .entry import labels, load_entry
+from .robot import COMMAND, HOLD, ROBOT, clean_command
 
-STANDARD_KEY = "robo_rumble_standard"     # name of the ONNX metadata entry
-
-START_LIMIT = 30.0     # s for importing and creating the controller
-RESET_LIMIT = 10.0     # s for reset()
-STEP_LIMIT = 0.1       # s for one act()
-MAX_MISSES = 50        # misses in a row = forfeit
-ROUND_BUDGET = 30.0    # s for all act() calls of one round together
-LOG_KEEP, LOG_MAX = 200_000, 20_000_000    # bytes printed
+START_LIMIT = 60.0     # s from starting the program to its first /lowcmd
+FIRST_LIMIT = 10.0     # s for the first /lowcmd of a round
+STEP_LIMIT = 0.1       # s for every other /lowcmd
+MAX_MISSES = 50        # misses in a row = out of the match
+ROUND_BUDGET = 60.0    # s of answering time in one round, all steps together
+LOG_MAX = 50 << 20     # bytes a program may print, and the largest file it may write
 ROUNDS = len(sim.STARTS)   # one round from each starting position, all are played
 SUDDEN_DEATH = 3       # extra rounds at most, only while the score is level
-OPSET = (13, 23)       # ONNX operator set versions accepted
-MAX_STATE = 4096       # numbers of memory a model may carry from step to step
-
-
-CLEAN = re.compile(r"[^\x20-\x7e]+")
+FORMAT = 3             # of the replay file
 
 
 class Crash(Exception):
-    """The controller is out of the match; the message is for its owner."""
+    """The program is out of the match; the message is for its owner."""
 
 
-class Remote:
-    """A controller in its own process, isolated by sandbox.py unless isolated=False."""
+def _own_process():
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # stop when the match runner stops, however that happens
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (LOG_MAX, LOG_MAX))
 
-    def __init__(self, entry, log_path, home, isolated=True):
-        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-        if isolated:
-            worker = "model_worker.py" if entry.kind == "model" else "worker.py"
-            self.proc = sandbox.launch(entry.folder, sandbox.HERE / worker, **pipes)
-        elif entry.kind == "model":
-            raise sandbox.SandboxError("models only run isolated")
-        else:
-            env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
-                   "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
-            # -I: ignore PYTHONPATH. -u: keep everything printed, also when it is stopped.
-            self.proc = subprocess.Popen(
-                [sys.executable, "-I", "-u", "-B", str(sim.ROOT / "sumo/worker.py"),
-                 str(sim.ROOT / "sumo/kit.py"), str(entry.folder)],
-                cwd=entry.folder, env=env, start_new_session=True, **pipes)
-        self.logger = threading.Thread(target=self._keep_log, args=(log_path,), daemon=True)
-        self.logger.start()
-        os.set_blocking(self.proc.stdout.fileno(), False)
-        self.buf = b""
-        self.waiting = True      # an answer is still owed
-        self.misses = 0
-        self.used = self.took = 0.0
-        if entry.kind == "model":
-            try:
-                self._send(b"S", json.dumps(dict(obs_size=OBS_SIZE, motors=ROBOT.motors, max_state=MAX_STATE,
-                                                 opset=OPSET, standard_key=STANDARD_KEY)).encode())
-            except Crash:
-                pass        # ready() reports it
 
-    def _keep_log(self, path):
-        """Save the first LOG_KEEP bytes of what it prints; stop listening after LOG_MAX."""
-        seen = 0
-        with open(path, "wb") as f:
-            while seen < LOG_MAX:
-                data = self.proc.stderr.read(65536)
-                if not data:
-                    return
-                if seen < LOG_KEEP:
-                    f.write(data[:LOG_KEEP - seen])
-                    if seen + len(data) >= LOG_KEEP:
-                        f.write(b"\n[log cut off here]\n")
-                    f.flush()
-                seen += len(data)
-        self.proc.stderr.close()
+class Program:
+    """One entry, running as an ordinary ROS 2 program in its own ROS domain."""
 
-    def _receive(self, deadline):
-        """One answer, or None when the deadline passes."""
-        fd = self.proc.stdout.fileno()
-        while True:
-            if len(self.buf) >= 5:
-                kind, size = struct.unpack("<cI", self.buf[:5])
-                if kind not in (b"K", b"A", b"E") or size > 8000:
-                    raise Crash("sent garbage")
-                if len(self.buf) >= 5 + size:
-                    body, self.buf = self.buf[5:5 + size], self.buf[5 + size:]
-                    self.waiting = False
-                    if kind == b"E":
-                        raise Crash(CLEAN.sub(" ", body.decode(errors="replace"))[:500])
-                    return kind, body
-            left = deadline - time.monotonic()
-            if not select.select([fd], [], [], max(0.0, left))[0]:
-                return None
-            data = os.read(fd, 65536)
-            if not data:
-                raise Crash("controller stopped (see its log)")
-            self.buf += data
-
-    def _send(self, kind, body):
+    def __init__(self, entry, domain, log_path, home):
+        self.log_path = Path(log_path)
+        self.link = ros.Link(domain)
+        paths = [p for p in os.environ.get("PYTHONPATH", "").split(":") if p and Path(p) != sim.ROOT]
+        env = dict(os.environ, ROS_DOMAIN_ID=str(domain), ROS_LOG_DIR=str(home), PYTHONPATH=":".join(paths),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", CUDA_VISIBLE_DEVICES="")
+        command = [sys.executable, str(entry.program)] if entry.program.suffix == ".py" else [str(entry.program)]
         try:
-            self.proc.stdin.write(struct.pack("<cI", kind, len(body)) + body)
-        except OSError:
-            raise Crash("controller stopped (see its log)") from None
-        self.waiting = True
+            with open(self.log_path, "wb") as log:
+                self.proc = subprocess.Popen(command, cwd=entry.folder, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                             stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=_own_process)
+        except OSError as e:
+            self.proc = None
+            self.problem = f"the program cannot be started: {e}"
+        self.started = time.monotonic()
+        self.misses, self.used, self.took = 0, 0.0, 0.0
 
-    def ready(self):
-        """Wait until it has loaded. Keeps what the worker says about a model in self.info."""
-        got = self._receive(time.monotonic() + START_LIMIT)
-        if got is None:
-            raise Crash("took too long to start")
-        try:
-            info = json.loads(got[1] or b"{}")
-            self.info = dict(standard=CLEAN.sub(" ", str(info["standard"]))[:40] if info.get("standard") else None,
-                             opset=int(info.get("opset", 0)), numbers=int(info.get("numbers", 0)),
-                             memory=int(info.get("memory", 0)))
-        except (ValueError, TypeError, KeyError, AttributeError):
-            raise Crash("sent garbage") from None
+    def check_alive(self):
+        if self.proc is None:
+            raise Crash(self.problem)
+        if self.proc.poll() is not None:
+            printed = self.log_path.read_bytes()[-3000:].decode(errors="replace").strip().splitlines()
+            raise Crash("the program stopped" + (f": {printed[-1][:300]}" if printed else " without printing anything"))
 
-    def reset(self, info):
-        # A late answer from the previous round may still be due.
-        if self.waiting and self._receive(time.monotonic() + RESET_LIMIT) is None:
-            raise Crash("stopped responding")
-        self._send(b"R", json.dumps(info).encode())
-        if self._receive(time.monotonic() + RESET_LIMIT) is None:
-            raise Crash("reset() took too long")
-        self.misses, self.used = 0, 0.0
+    def connect(self):
+        """Wait until the program has made its publisher and subscriptions."""
+        link, steady, seen = self.link, 0, None
+        while steady < 10:
+            self.check_alive()
+            if time.monotonic() - self.started > START_LIMIT:
+                raise Crash(f"no publisher for {ros.COMMAND_TOPIC} (unitree_go/msg/LowCmd, default reliable QoS) "
+                            f"after {START_LIMIT:.0f} s")
+            now = (link.connected(), link.look())
+            steady = steady + 1 if now == seen and now[0] else 0
+            seen = now
+            link._spin(0.02)
+            time.sleep(0.02)
 
-    def ask(self, obs):
-        """Send an observation, unless the controller is still busy with an older one."""
-        self.deadline = time.monotonic() + STEP_LIMIT
-        self.late, self.pending = self.waiting, obs
-        if not self.waiting:
-            self._send(b"O", struct.pack(f"<{len(obs)}d", *obs))
+    def new_round(self, arena, side, seed, eyes):
+        self.link.look()
+        self.link.new_round()
+        self.senses = sensors.Sensors(arena, self.link.names(), eyes)
+        self.senses.reset(seed, side)
+        self.arena, self.misses, self.used = arena, 0, 0.0
 
-    def answer(self):
-        """The action, or None for a miss."""
-        got = self._receive(self.deadline)
-        if got and self.late:
-            # That was the answer to an old question: drop it and ask again.
-            self._send(b"O", struct.pack(f"<{len(self.pending)}d", *self.pending))
-            got = self._receive(self.deadline)
-        action = None
-        if got:
-            if got[0] != b"A":
-                raise Crash("sent garbage")
-            if len(got[1]) == 8 * ROBOT.motors:
-                action = sim.clean_action(struct.unpack(f"<{ROBOT.motors}d", got[1]))
-        self.used += self.took
+    def send(self):
+        self.check_alive()
+        self.link.send(self.senses.read(), self.arena.time)
+
+    def answer(self, limit=None):
+        """(command or None, missed). None: keep the last command."""
+        first = self.arena.steps == 0
+        message, self.took = self.link.answer(limit or (FIRST_LIMIT if first else STEP_LIMIT))
+        command = ros.read_command(message) if message else None
+        missed = (message is None and self.link.waiting) or (message is not None and command is None)
+        if message is None:
+            self.check_alive()
+        if not first:
+            self.used += self.took
         if self.used > ROUND_BUDGET:
-            raise Crash(f"used more than {ROUND_BUDGET:.0f} s of thinking time in one round")
-        self.misses = 0 if action is not None else self.misses + 1
+            raise Crash(f"needed more than {ROUND_BUDGET:.0f} s of answering time in one round")
+        self.misses = self.misses + 1 if missed else 0
         if self.misses >= MAX_MISSES:
-            raise Crash(f"{MAX_MISSES} missed or invalid actions in a row")
-        return action
+            raise Crash(f"{MAX_MISSES} missing or invalid commands in a row")
+        return command, missed
+
+    def practice(self, arena, eyes):
+        """One exchange before the match, so that everything is loaded and warmed up."""
+        self.new_round(arena, 0, 0, eyes)
+        self.send()
+        _, missed = self.answer(max(1.0, START_LIMIT - (time.monotonic() - self.started)))
+        if missed:
+            raise Crash(f"no valid {ros.COMMAND_TOPIC} within {START_LIMIT:.0f} s of starting"
+                        + ("" if self.link.listening else "; it does not listen to any topic"))
 
     def close(self):
-        try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.proc.wait()
-        self.proc.stdin.close()
-        self.proc.stdout.close()
-        self.logger.join(5)
-
-
-def wait_for_answers(remotes):
-    """Wait for all of them together, noting how long each took, so that nobody is
-    charged for the time the other one needed."""
-    started = time.monotonic()
-    open_ = {}
-    for r in remotes:
-        r.took = STEP_LIMIT
-        open_[r.proc.stdout.fileno()] = r
-    while open_:
-        left = started + STEP_LIMIT - time.monotonic()
-        ready = select.select(list(open_), [], [], max(0.0, left))[0]
-        for fd in ready:
-            r = open_.pop(fd)
-            r.took = STEP_LIMIT if r.late else time.monotonic() - started
-        if not ready and left <= 0:
-            return
+        if self.proc is not None:
+            for sig, wait in ((signal.SIGINT, 1.0), (signal.SIGKILL, 5.0)):
+                try:
+                    os.killpg(self.proc.pid, sig)       # the program and everything it started
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.proc.wait(wait)
+                except subprocess.TimeoutExpired:
+                    pass
+        self.link.close()
 
 
 class Replay:
-    """meta (names, hashes, seeds, results) plus every action, in one .sumo file (a ZIP)."""
+    """meta (names, seeds, results) plus every motor command, in one .sumo file (a ZIP)."""
 
     def __init__(self, meta, actions):
         self.meta, self.actions = meta, actions
@@ -216,7 +150,7 @@ class Replay:
             z.writestr("match.json", json.dumps(meta, indent=1))
             for i, a in enumerate(self.actions):
                 b = io.BytesIO()
-                np.save(b, a.astype("<f8"), allow_pickle=False)
+                np.save(b, a.astype("<f4"), allow_pickle=False)
                 z.writestr(f"round{i + 1}.npy", b.getvalue())
 
     @classmethod
@@ -226,8 +160,8 @@ class Replay:
             actions = [np.load(io.BytesIO(z.read(f"round{i + 1}.npy")), allow_pickle=False)
                        for i in range(len(meta["rounds"]))]
         for a in actions:
-            if a.ndim != 3 or a.shape[1:] != (2, ROBOT.motors) or len(a) > sim.MAX_STEPS:
-                raise ValueError("replay has malformed actions")
+            if a.ndim != 4 or a.shape[1:] != (2, ROBOT.motors, len(COMMAND)) or len(a) > sim.MAX_STEPS:
+                raise ValueError("replay has malformed commands")
         return cls(meta, actions)
 
 
@@ -241,15 +175,15 @@ def start_index(index):
 
 
 def replay_round(replay, index, after_substep=None):
-    """Re-simulate a recorded round from its seed and actions; yields (arena, step)."""
+    """Re-simulate a recorded round from its seed and motor commands; yields (arena, step)."""
     r = replay.meta["rounds"][index]
     arena = sim.Arena()
     arena.reset(r["seed"], r["start_index"])
     yield arena, 0
-    for i, targets in enumerate(replay.actions[index]):
+    for i, commands in enumerate(replay.actions[index]):
         if arena.result is not None:
             break
-        arena.step(targets, after_substep)
+        arena.step(commands, after_substep)
         yield arena, i + 1
 
 
@@ -269,86 +203,91 @@ def _match_winner(rounds):
     return None if a == b else int(b > a)
 
 
-def play_match(sources, seed=0, log_dir=None, say=print, isolated=True, names=(None, None), on_round=None):
-    """Play all rounds, plus sudden death if level. Returns a Replay. sources: two .onnx files or sparring folders.
+def play_match(sources, seed=0, log_dir=None, say=print, on_round=None, before=None):
+    """Play all rounds, plus sudden death if level. sources: two entries, folders or ZIPs. Returns a Replay.
 
-    on_round(replay so far, index) is called after every round."""
-    if isolated:
-        sandbox.check()     # a broken sandbox must stop the match, not make someone forfeit
-    with tempfile.TemporaryDirectory(prefix="sumo_") as tmp:
+    before(): called when both programs are ready. on_round(replay so far, index): after every round."""
+    ros.require()
+    domains = ros.Domains()
+    with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
         tmp = Path(tmp)
-        entries = [load_entry(s, tmp / f"entry{k}", names[k]) for k, s in enumerate(sources)]
+        entries = [load_entry(s, tmp / f"entry{k}", standard.latest()[0]) for k, s in enumerate(sources)]
+        shown = labels(*entries)
         log_dir = Path(log_dir or tmp)
         log_dir.mkdir(parents=True, exist_ok=True)
-        remotes, dead = [], [None, None]
+        programs, dead = [], [None, None]
         rounds, actions = [], []
         created = datetime.datetime.now().isoformat(timespec="seconds")
 
         def record():
             return Replay(dict(
-                format=2, created=created,
-                entries=[dict(name=e.name, sha256=e.sha256, kind=e.kind) for e in entries],
-                seed=seed, isolated=isolated, standard=standard.stamp(), environment=sim.environment(),
+                format=FORMAT, created=created, entries=[dict(x, sha256=e.sha256) for x, e in zip(shown, entries)],
+                seed=seed, standard=standard.stamp(), environment=sim.environment(),
                 rounds=list(rounds), score=_score(rounds), winner=_match_winner(rounds)), list(actions))
         try:
             for k in (0, 1):
                 (tmp / f"home{k}").mkdir()
-                remotes.append(Remote(entries[k], log_dir / f"log_{'AB'[k]}.txt", tmp / f"home{k}", isolated))
+                programs.append(Program(entries[k], domains.pair[k], log_dir / f"log_{'AB'[k]}.txt", tmp / f"home{k}"))
+            arena, eyes = sim.Arena(), None
             for k in (0, 1):
                 try:
-                    remotes[k].ready()
+                    programs[k].connect()
+                    if eyes is None and "/frontvideostream" in programs[k].link.listening:
+                        eyes = sensors.Eyes()
+                    arena.reset(0, 0)
+                    programs[k].practice(arena, eyes)
                 except Crash as e:
                     dead[k] = str(e)
-            arena = sim.Arena()
+            if before:
+                before()
             while _undecided(rounds):
-                r, a = _play_round(arena, remotes, dead, len(rounds), seed, rounds)
+                r, a = _play_round(arena, programs, dead, len(rounds), seed, eyes, [x["color"] for x in shown])
                 rounds.append(r)
                 actions.append(a)
-                who = "draw" if r["winner"] is None else f"{entries[r['winner']].name} ({'AB'[r['winner']]}) wins"
-                notes = "".join(f"; {entries[k].name} is out: {dead[k]}" for k in (0, 1) if dead[k])
-                notes += "".join(f"; {entries[k].name}: {r['misses'][k]} missed steps" for k in (0, 1) if r["misses"][k])
+                who = "draw" if r["winner"] is None else f"{shown[r['winner']]['name']} wins"
+                notes = "".join(f"; {shown[k]['name']} is out: {dead[k]}" for k in (0, 1) if dead[k])
+                notes += "".join(f"; {shown[k]['name']}: {r['misses'][k]} missed steps" for k in (0, 1) if r["misses"][k])
                 say(f"  round {len(rounds)} ({r['start'].lower()}): {who} - {r['reason']} after {r['steps'] * sim.CONTROL_DT:.1f} s{notes}")
                 if on_round:
                     on_round(record(), len(rounds) - 1)
                 if all(dead):
                     break
         finally:
-            for remote in remotes:
-                remote.close()
+            for program in programs:
+                program.close()
+            domains.close()
         return record()
 
 
-def _play_round(arena, remotes, dead, index, match_seed, rounds):
+def _play_round(arena, programs, dead, index, match_seed, eyes, colors):
     seed = round_seed(match_seed, index)
     sides = [0, 1] if index % 2 == 0 else [1, 0]     # sides[k] = side of entry k
     start = start_index(index)
     arena.reset(seed, start)
-    score = _score(rounds)
+    if eyes:
+        paint = [None, None]
+        for k in (0, 1):
+            paint[sides[k]] = [int(colors[k][i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        eyes.colors(paint)
     for k in (0, 1):
         if dead[k] is None:
-            try:
-                remotes[k].reset(dict(round=index + 1, score=[score[k], score[1 - k]]))
-            except Crash as e:
-                dead[k] = str(e)
-    held = [STAND.copy(), STAND.copy()]       # by side
+            programs[k].new_round(arena, sides[k], seed, eyes)
+    held = [HOLD.copy(), HOLD.copy()]       # by side
     log, misses, missed = [], [0, 0], [[], []]
     while arena.result is None and not any(dead):
-        observations = [arena.observe(sides[k]) for k in (0, 1)]
-        for call in ("ask", "answer"):
-            if call == "answer":
-                wait_for_answers([remotes[k] for k in (0, 1) if dead[k] is None])
+        for call in ("send", "answer"):         # both think at the same time
             for k in (0, 1):
                 if dead[k] is None:
                     try:
-                        if call == "ask":
-                            remotes[k].ask(observations[k])
+                        if call == "send":
+                            programs[k].send()
                         else:
-                            action = remotes[k].answer()
-                            if action is None:
+                            command, miss = programs[k].answer()
+                            if command is not None:
+                                held[sides[k]] = command
+                            if miss:
                                 misses[k] += 1
                                 missed[k].append(arena.steps)
-                            else:
-                                held[sides[k]] = action
                     except Crash as e:
                         dead[k] = str(e)
         if any(dead):
@@ -362,53 +301,64 @@ def _play_round(arena, remotes, dead, index, match_seed, rounds):
         losing_sides, reason = arena.result
         losers = [k for k in (0, 1) if sides[k] in losing_sides]
     winner = None if len(losers) == 2 else 1 - losers[0]
-    result = dict(seed=seed, start_index=start, start=sim.STARTS[start][0], sudden_death=index >= ROUNDS, sides=sides, winner=winner, reason=reason, forfeit=bool(any(dead)),
+    result = dict(seed=seed, start_index=start, start=sim.STARTS[start][0], sudden_death=index >= ROUNDS, sides=sides,
+                  winner=winner, reason=reason, forfeit=bool(any(dead)),
                   private_errors=list(dead),     # each for its owner only
+                  from_centre=[round(arena.from_centre(sides[k]), 4) for k in (0, 1)],
+                  answer_s=[round(p.used, 2) if hasattr(p, "arena") else 0.0 for p in programs],
                   steps=arena.steps, misses=misses, missed_steps=missed, final_state=arena.state_hash())
-    return result, np.array(log).reshape(-1, 2, ROBOT.motors)
+    return result, np.array(log, np.float32).reshape(-1, 2, ROBOT.motors, len(COMMAND))
 
 
-def inspect(source, name=None):
-    """Load a fighter exactly as a match does and let it act for a moment, standing alone.
+def inspect(source, log_path=None):
+    """Load an entry exactly as a match does and let it act for a moment against a robot that stands still.
 
     Returns (info, notes). Raises EntryError or Crash with a message for its owner."""
-    sandbox.check()
-    notes = []
-    with tempfile.TemporaryDirectory(prefix="sumo_") as tmp:
+    ros.require()
+    domains, notes, program = ros.Domains(), [], None
+    with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
         tmp = Path(tmp)
-        entry = load_entry(source, tmp / "entry", name)
-        remote = Remote(entry, tmp / "log.txt", tmp)
+        entry = load_entry(source, tmp / "entry", standard.latest()[0])
+        (tmp / "home").mkdir()
         try:
-            remote.ready()
-            arena, times, missed = sim.Arena(), [], 0
+            program = Program(entry, domains.pair[0], log_path or tmp / "log.txt", tmp / "home")
+            arena, times, missed, off = sim.Arena(), [], 0, 0
+            program.connect()
+            eyes = sensors.Eyes() if "/frontvideostream" in program.link.listening else None
+            arena.reset(0, 0)
+            program.practice(arena, eyes)
+            ready = time.monotonic() - program.started
             for start in range(ROUNDS):
                 arena.reset(start, start)
-                remote.reset(dict(round=start + 1, score=[0, 0]))
-                held = STAND
+                program.new_round(arena, 0, start, eyes)
                 while arena.result is None and arena.steps < 50:
-                    remote.ask(arena.observe(0))
-                    wait_for_answers([remote])
-                    action = remote.answer()
-                    times.append(remote.took)
-                    missed += action is None
-                    held = held if action is None else action
-                    arena.step([held, STAND])
+                    program.send()
+                    command, miss = program.answer()
+                    if arena.steps:
+                        times.append(program.took)
+                    missed += miss
+                    off += command is not None and not command[:, 2:].any()
+                    arena.step([command, None])
+            listening = program.link.listening
         finally:
-            remote.close()
-    info = dict(remote.info, ms_typical=1000 * float(np.median(times)), ms_worst=1000 * max(times))
-    here = standard.latest()[0]
-    if entry.kind == "model" and info["standard"] != here:
-        notes.append(f"made for standard {info['standard']!r}, but this is {here!r}: export it again" if info["standard"]
-                     else f"the file does not say which standard it was made for (this is {here!r})")
+            if program:
+                program.close()
+            domains.close()
+    info = dict(entry.fields, size=entry.size, listening=list(listening), start_s=ready,
+                ms_typical=1000 * float(np.median(times)), ms_worst=1000 * max(times))
     if missed:
-        notes.append(f"{missed} of {len(times)} answers were invalid or too late")
+        notes.append(f"{missed} of {len(times)} commands were missing, invalid or too late")
+    if off:
+        notes.append(f"{off} commands switched every motor off: set mode = 1 and kp, kd or tau for motors 0 to 11")
+    if "/lowstate" not in listening:
+        notes.append("it does not listen to /lowstate, so it only gets a new command in when another topic is new")
     if info["ms_typical"] / 1000 * sim.MAX_STEPS > ROUND_BUDGET:
-        notes.append("too slow: it would run out of thinking time in a long round")
+        notes.append(f"too slow: it would use up the {ROUND_BUDGET:.0f} s of answering time in a long round")
     return info, notes
 
 
 def verify(replay):
-    """Compute a recorded match again from its actions. Returns (level, problems, notes):
+    """Compute a recorded match again from its motor commands. Returns (level, problems, notes):
 
     EXACT        every round ends in exactly the same state, to the last digit
     SAME RESULT  small differences in the numbers, as another processor may cause, but every
@@ -416,7 +366,7 @@ def verify(replay):
     FAILED       the record contradicts itself or the rounds come out differently
     """
     meta, problems, notes, exact = replay.meta, [], [], True
-    if meta.get("format") != 2:
+    if meta.get("format") != FORMAT:
         return "FAILED", ["recorded by an older version; it cannot be checked any more"], []
     here, there = json.loads(json.dumps([sim.environment(), meta["environment"]]))
     changed = [k for k in here if k != "hash" and here[k] != there.get(k)]
@@ -430,16 +380,16 @@ def verify(replay):
                 round_seed(meta["seed"], i), [0, 1] if i % 2 == 0 else [1, 0], start_index(i)):
             problems.append(tag + "seed, start or sides do not follow from the match seed")
         if len(replay.actions[i]) != r["steps"]:
-            problems.append(tag + "the number of recorded actions is wrong")
+            problems.append(tag + "the number of recorded commands is wrong")
         for arena, _ in replay_round(replay, i):
             pass
         if arena.steps != r["steps"] or arena.state_hash() != r["final_state"]:
             exact = False
             notes.append(tag + "the numbers differ from the recording")
         if r["forfeit"]:
-            notes.append(tag + "decided because a model failed, which physics cannot confirm")
+            notes.append(tag + "decided because a program failed, which physics cannot confirm")
             if arena.result is not None:
-                problems.append(tag + "recorded as a failed model, but the round was already decided")
+                problems.append(tag + "recorded as a failed program, but the round was already decided")
         else:
             losers = [k for k in (0, 1) if arena.result and r["sides"][k] in arena.result[0]]
             winner = 1 - losers[0] if len(losers) == 1 else None

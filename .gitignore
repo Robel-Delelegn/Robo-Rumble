@@ -20,3 +20,7 @@ data/
 *.pt
 *.pth
 runs/
+# ROS 2 build results
+ros/build/
+ros/install/
+ros/log/

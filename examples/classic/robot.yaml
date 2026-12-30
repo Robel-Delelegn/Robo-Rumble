@@ -1,0 +1,6 @@
+standard: rc2
+robot_name: Classic
+competitor: Example
+program: main.py
+color: "#e07b00"
+description: "Hand-written control. Finds the walls and the opponent in the lidar points and pushes."

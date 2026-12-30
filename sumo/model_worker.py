@@ -9,6 +9,8 @@ import os
 import struct
 import sys
 
+import box      # sandbox.py starts this program through box.py
+
 LIMIT = 500
 
 
@@ -54,13 +56,26 @@ def describe(items):
     return ", ".join(f"{i.name[:40]} {i.type} {i.shape}" for i in items[:6]) or "nothing"
 
 
-def open_model(path, obs_size, motors, max_state, opset, standard_key):
+def warm_up():
+    """Load everything ONNX Runtime opens by itself, by running a tiny model of our own."""
     import numpy as np
     import onnx
     import onnxruntime as ort
+    from onnx import helper
     ort.set_default_logger_severity(3)
+    value = [helper.make_tensor_value_info(n, onnx.TensorProto.FLOAT, [1, 2]) for n in "xy"]
+    graph = helper.make_graph([helper.make_node("Tanh", ["x"], ["y"])], "warm_up", value[:1], value[1:])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)], ir_version=9)
+    session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
+    session.run(None, {"x": np.zeros((1, 2), np.float32)})
+
+
+def open_model(data, obs_size, motors, max_state, opset, standard_key):
+    import numpy as np
+    import onnx
+    import onnxruntime as ort
     try:
-        model = onnx.load(path, load_external_data=False)
+        model = onnx.load_model_from_string(data)
         check_graph(onnx, model, opset)
     except Bad:
         raise
@@ -74,7 +89,7 @@ def open_model(path, obs_size, motors, max_state, opset, standard_key):
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     try:
-        session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+        session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
     except Exception as e:
         raise Bad(f"ONNX Runtime {ort.__version__} cannot load the model: {e}") from None
     inputs = {i.name: i for i in session.get_inputs()}
@@ -135,7 +150,11 @@ def main(_, folder, packages):
     try:
         kind, size = struct.unpack("<cI", read(5))
         setup = json.loads(read(size))
-        run, zero, info = open_model(os.path.join(folder, "model.onnx"), **setup)
+        with open(os.path.join(folder, "model.onnx"), "rb") as f:
+            data = f.read()
+        warm_up()
+        box.close_files()       # from here on not even this program can open a file
+        run, zero, info = open_model(data, **setup)
         run([0.0] * setup["obs_size"], zero)      # the first call is slow; do it now
         memory = zero
         answer(b"K", json.dumps(info).encode()[:4000])

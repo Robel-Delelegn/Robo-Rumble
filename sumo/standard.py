@@ -18,7 +18,7 @@ FOLDER = sim.ROOT / "standard"
 NAME = "Robo-Rumble Standard"
 CANDIDATE = "rc1"
 COVERED = ["sumo/robot.py", "sumo/sim.py", "sumo/match.py", "sumo/entry.py", "sumo/model_worker.py",
-           "sumo/sandbox.py", f"robots/{ACTIVE}.json", ROBOT.xml]
+           "sumo/sandbox.py", "sumo/box.py", f"robots/{ACTIVE}.json", ROBOT.xml]
 
 
 class StandardError(Exception):

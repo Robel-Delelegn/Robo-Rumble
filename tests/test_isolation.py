@@ -53,35 +53,64 @@ def test_no_sandbox_means_no_match(tmp_path, monkeypatch):
 def test_home_and_project_are_invisible(tmp_path):
     home, root = os.path.expanduser("~"), str(sim.ROOT)
     log, _, _ = attack(tmp_path, f"""
-print('ROOT', sorted(os.listdir('/')))
 for p in ({home!r}, {root!r}, {root + '/data'!r}, {str(tmp_path)!r}, '/home', '/etc/passwd', '/run', '/var', '/proc/1', '/proc/self/environ'):
-    print('SEE' if os.path.exists(p) else 'gone', p)
+    try: print('SEE', os.listdir(p) if os.path.isdir(p) else open(p).read())
+    except OSError as e: print('DENIED', p, e)
 print('ENV', sorted(os.environ))
 print('DONE')""")
-    assert "DONE" in log and "SEE" not in log
+    assert "DONE" in log and "SEE" not in log and log.count("DENIED") == 10
     assert "XDG" not in log and "DBUS" not in log and "USER" not in log
 
 
-def test_the_opponent_is_invisible(tmp_path):
+def test_the_opponent_is_out_of_reach(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     (other / "model.onnx").write_text("SECRET-WEIGHTS")
+    (other / "controller.py").write_text("class Controller:\n  pass\n")
     rival = match.Remote(Entry("y", "", other, "", "python"), tmp_path / "l2", tmp_path)
     try:
-        log, _, _ = attack(tmp_path, """
+        log, _, _ = attack(tmp_path, f"""
+import signal, ctypes
 found = []
-for top in ('/entry', '/tmp', '/platform', '/dev', '/proc', '/sys'):
+for top in ('/tmp', '/dev', '/proc', '/run', {str(other)!r}):
     for d, _, files in os.walk(top):
         found += [os.path.join(d, f) for f in files]
 print('FILES', found)
-import signal
-for pid in range(2, 5000):
-    try: os.kill(pid, 0); print('PROCESS', pid) if pid not in (os.getpid(), os.getppid()) else None
-    except ProcessLookupError: pass
+for path in ({str(other / "model.onnx")!r}, '/proc/{rival.proc.pid}/mem', '/proc/{rival.proc.pid}/cmdline', '/proc/{rival.proc.pid}/root'):
+    for what in (lambda: open(path).read(), lambda: open(path, 'w'), lambda: os.chmod(path, 0), lambda: os.remove(path),
+                 lambda: os.utime(path), lambda: os.truncate(path, 0), lambda: os.rename(path, path + 'x'),
+                 lambda: os.listdir(path), lambda: os.link(path, '/tmp/link')):
+        try: print('REACHED', path, what())
+        except OSError: pass
+for pid in ({rival.proc.pid}, {os.getpid()}):
+    for what in (lambda: os.kill(pid, 0), lambda: os.kill(pid, 9), lambda: os.killpg(pid, 9), lambda: os.sched_setaffinity(pid, [0]),
+                 lambda: os.setpriority(os.PRIO_PROCESS, pid, 19), lambda: __import__('resource').prlimit(pid, 7, (3, 3))):
+        try: what(); print('REACHED', pid)
+        except OSError: pass
 print('DONE')""")
+        assert rival.proc.poll() is None
     finally:
         rival.close()
-    assert "DONE" in log and "model.onnx" not in log and "PROCESS" not in log
+    assert "DONE" in log and "FILES []" in log and "SECRET" not in log and "REACHED" not in log
+    assert (other / "model.onnx").read_text() == "SECRET-WEIGHTS"
+
+
+def test_no_files_at_all_once_the_model_is_read(tmp_path):
+    log, _, _ = attack(tmp_path, """
+import box
+box.close_files()
+for what in (lambda: open(__file__), lambda: os.stat('/'), lambda: os.listdir('/usr/lib'), lambda: os.path.realpath('/proc/self/exe', strict=True),
+             lambda: os.access('/', 0) or 1/0):
+    try: print('REACHED', what())
+    except (OSError, ZeroDivisionError): pass
+print('DONE')""")
+    assert "DONE" in log and "REACHED" not in log
+
+
+def test_model_workers_close_their_files_before_reading_the_model():
+    code = (sandbox.HERE / "model_worker.py").read_text()
+    main = code[code.index("def main("):]
+    assert main.index("box.close_files()") < main.index("open_model(")
 
 
 def test_no_network(tmp_path):
@@ -125,19 +154,18 @@ except OSError as e: print('stopped after', n, e, flush=True)""")
     assert "run-" in procs and (not os.path.exists(procs) or not open(procs).read())     # all gone
 
 
-def test_nothing_is_writable_except_a_small_tmp(tmp_path):
+def test_nothing_is_writable(tmp_path):
     log, _, _ = attack(tmp_path, """
-for p in ('/entry/controller.py', '/entry/new', '/platform/kit.py', '/packages/numpy/x', '/usr/lib/x', '/x', '/dev/x'):
-    try: open(p, 'a').write('x'); print('WROTE', p)
+here = os.path.dirname(os.path.abspath(__file__))
+for p in (here + '/controller.py', here + '/new', '/tmp/new', '/var/tmp/new', '/dev/shm/new', '/usr/lib/x', '/dev/tty', '/dev/ptmx'):
+    for mode in ('a', 'r+'):
+        try: open(p, mode); print('WROTE', p)
+        except OSError: pass
+for what in (lambda: os.mkdir(here + '/d'), lambda: os.symlink('/etc', here + '/l'), lambda: os.mkfifo('/tmp/fifo_x')):
+    try: what(); print('WROTE', what)
     except OSError: pass
-total = 0
-try:
-    with open('/tmp/big', 'wb', buffering=0) as f:
-        while total < 200_000_000: total += f.write(b'x' * 1_000_000)
-except OSError as e: pass
-print('TMP', total, 'DONE')""")
+print('DONE')""")
     assert "DONE" in log and "WROTE" not in log
-    assert int(log.split("TMP")[1].split()[0]) <= sandbox.LIMITS["tmp_mb"] << 20
 
 
 def test_printing_forever_does_not_fill_the_disk(tmp_path):
@@ -154,7 +182,7 @@ def test_dangerous_system_calls_are_refused(tmp_path):
     log, _, _ = attack(tmp_path, """
 import ctypes
 libc = ctypes.CDLL(None, use_errno=True)
-for name, nr in dict(unshare=272, mount=165, bpf=321, io_uring=425, ptrace=101, keyctl=250, userfaultfd=323).items():
+for name, nr in dict(unshare=272, mount=165, bpf=321, io_uring=425, ptrace=101, keyctl=250, userfaultfd=323, clone_newuser=56, execve=59, setsid=112, shmget=29, seteuid_socket=41).items():
     r = libc.syscall(nr, 0x10000000, 0, 0, 0, 0)
     print('ALLOWED' if r >= 0 else 'refused', name, ctypes.get_errno())
 print('DONE')""")

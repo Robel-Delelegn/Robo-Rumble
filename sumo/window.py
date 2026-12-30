@@ -256,18 +256,28 @@ class Show:
         return replay
 
     def replay(self, replay, window=True):
-        level, problems, notes = match.verify(replay)
-        if level != "EXACT":
-            print(f"{level}: " + "; ".join(problems + notes))
-        if problems:
-            raise SystemExit("This replay cannot be shown: " + "; ".join(problems))
+        if replay.meta.get("format") != match.FORMAT:
+            raise SystemExit("This replay was recorded by an older version and cannot be shown.")
         self.describe(replay.meta["entries"], replay.meta["seed"], "replay")
         self.sounds["intro.wav"] = sound.intro_track(INTRO)
-        cut = replay.meta["rounds"]
+        if window:
+            self.open()                 # the rounds follow while it is loading
+        cut, problems = replay.meta["rounds"], []
+        checking = threading.Thread(target=lambda: problems.append(match.verify(replay)))
+        checking.start()
         for i in range(len(cut)):
             self.add_round(match.Replay(dict(replay.meta, rounds=cut[:i + 1]), replay.actions), i, strict=False)
+        checking.join()
+        level, bad, notes = problems[0] if problems else ("FAILED", ["it could not be computed again"], [])
+        if level != "EXACT":
+            print(f"{level}: " + "; ".join(bad + notes))
+        if bad:
+            with self.ready:
+                self.error = "This recording is damaged or was changed: " + "; ".join(bad)
+                self.ready.notify_all()
+            if not window:
+                raise SystemExit(self.error)
         if window:
-            self.open()
             self.wait_closed()
 
     # --- MP4

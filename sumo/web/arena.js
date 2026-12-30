@@ -253,20 +253,23 @@ export class Arena {
 
   // Name and competitor float above each robot, in its colour.
   tags(info) {
+    this.order = 1;
     this.labels = info.names.map((name, k) => {
+      let wide = 0;
       const c = canvas(1024, 256, (g, w) => {
         const fit = (text, weight, size, most) => {
           do g.font = `${weight} ${size}px Barlow, sans-serif`; while (g.measureText(text).width > most && --size > 20);
           return g.measureText(text).width;
         };
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        const wide = Math.max(fit(info.people[k], 500, 58, 900), fit(name, 700, 104, 900)) + 70;
+        wide = Math.max(fit(info.people[k], 500, 58, 900), fit(name, 700, 104, 900)) + 70;
         g.fillStyle = 'rgba(11,12,15,.72)'; g.beginPath(); g.roundRect((w - wide) / 2, 8, wide, 226, 24); g.fill();
         g.fillStyle = this.colors[k]; g.fillRect((w - wide) / 2 + 24, 218, wide - 48, 10);
         g.fillStyle = info.text[k]; g.fillText(name, w / 2, 82);
         fit(info.people[k], 500, 58, 900); g.fillStyle = '#d5d8dd'; g.fillText(info.people[k], w / 2, 172);
       });
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture(c), transparent: true, depthWrite: false, depthTest: false, toneMapped: false, fog: false }));
+      s.wide = wide / 1024 * .88;
       s.scale.set(.88, .22, 1); s.renderOrder = 5 + k;
       this.scene.add(s);
       return s;
@@ -284,7 +287,6 @@ export class Arena {
       a.set(p[u + 4], p[u + 5], p[u + 6], p[u + 3]); b.set(p[v + 4], p[v + 5], p[v + 6], p[v + 3]);
       g.quaternion.slerpQuaternions(a, b, f);
     });
-    this.labels.forEach((s, k) => { const p = this.bases[k].position; s.position.set(p.x, p.y, p.z + .34); });
   }
 
   moveCrowd(clock) {
@@ -331,6 +333,18 @@ export class Arena {
   size(w, h, ratio) {
     this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+
+  // Above the robots, side by side when the robots are too close for both.
+  placeTags(shown) {
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const apart = this.bases[1].position.clone().sub(this.bases[0].position).dot(right);
+    if (Math.abs(apart) > .12) this.order = Math.sign(apart);        // no jumping while they are level
+    const push = Math.max(0, (this.labels[0].wide + this.labels[1].wide) / 2 + .03 - apart * this.order) / 2 * this.order;
+    this.labels.forEach((s, k) => {
+      const p = this.bases[k].position;
+      s.visible = shown; s.position.set(p.x, p.y, p.z + .34).addScaledVector(right, k ? push : -push);
+    });
   }
 
   render() { this.camera.updateProjectionMatrix(); this.renderer.render(this.scene, this.camera); }

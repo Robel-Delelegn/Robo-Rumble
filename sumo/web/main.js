@@ -95,6 +95,7 @@ function draw(t, dt, clock) {
     Object.assign(state, { mode, round: r, fight, after: fight - end, seconds: Math.min(Math.max(0, fight), end), score: mode === 'result' && fight - end > .5 ? r.score : before });
   }
   arena.moveCrowd(clock);
+  arena.placeTags(part.kind === 'intro' || part.kind === 'round');
   arena.render();
   hud.draw(state);
 }

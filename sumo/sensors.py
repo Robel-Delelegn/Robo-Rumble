@@ -4,6 +4,7 @@ Names, order and units follow Unitree's messages (LowState, the lidar's point cl
 the front camera). Where a number is not published it says "assumption" in SENSORS.
 A model declares the inputs it wants; only those are computed.
 """
+import atexit
 import math
 from dataclasses import dataclass
 
@@ -95,6 +96,7 @@ class Eyes:
 
     def __init__(self, colors=None):
         self.model = sim.build_model(True)
+        self.model.vis.quality.offsamples = 0       # with smoothed edges, pictures don't repeat exactly
         self.data = mujoco.MjData(self.model)
         self.renderers = {}
         self.option = mujoco.MjvOption()
@@ -105,6 +107,8 @@ class Eyes:
         for side, rgb in enumerate(colors):
             for name in ROBOT.tint_materials:
                 self.model.material(f"r{side}_{name}").rgba[:3] = rgb
+
+    def close(self):
         for r in self.renderers.values():
             r.close()
         self.renderers = {}
@@ -113,6 +117,7 @@ class Eyes:
         w, h = CAMERA["sizes"][size]
         if size not in self.renderers:
             self.renderers[size] = mujoco.Renderer(self.model, h, w)
+            atexit.unregister(self.close), atexit.register(self.close)     # before OpenGL is taken apart
         self.data.qpos[:] = arena.data.qpos
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_camlight(self.model, self.data)

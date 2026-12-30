@@ -59,11 +59,23 @@ This writes `runs/first/entry`, a complete entry with your model in it:
 
 **Not finished:** how strong a robot this makes, and after how long, is still being measured.
 
+## Example 3: cpp (a C++ node)
+
+[examples/cpp](../examples/cpp) is the smallest useful C++ entry. It only keeps the robot standing, and shows how to build one:
+
+```bash
+examples/cpp/build.sh
+```
+```bash
+./play check examples/cpp
+```
+
 ## Your own training
 
 Any method is fine: reinforcement learning, imitation, human feedback, or none. The environments in [sumo/env.py](../sumo/env.py) use the same
 physics and sensors as the match, without ROS, and are much faster. A test makes sure both give the same data, bit for bit.
 
+- `SumoEnv` paints the robots in random colours when you use the camera, because entries choose their own.
 - `SumoEnv` is a standard [Gymnasium](https://gymnasium.farama.org) environment with one robot. You choose the sensors; the action is the motor command `[12, 5]`.
 - `VecSumo` runs many fights at once on all cores and can play your robot against itself.
 - `truth` holds exact positions. Use it for rewards or a critic if you like. Your robot doesn't get it in a match.

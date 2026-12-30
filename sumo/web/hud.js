@@ -44,7 +44,8 @@ export class Hud {
     const left = Math.max(0, this.info.limit - s.seconds), whole = Math.ceil(left - 1e-6);
     this.text(left <= 10 ? left.toFixed(1) : `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`, mid, y + 42, 58, { color: left <= 10 ? HURRY : INK });
     const label = s.round.sudden ? 'Sudden death' : `Round ${s.round.index + 1} of ${this.info.rounds}`;
-    this.text(label, mid, y + h + 24, 28, { color: SOFT, weight: 500 });
+    g.fillStyle = PANEL; g.beginPath(); g.roundRect(mid - 100, y + h, 200, 44, [0, 0, 8, 8]); g.fill();
+    this.text(label, mid, y + h + 23, 28, { color: SOFT, weight: 500 });
   }
 
   big(word, W, H, alpha, scale = 1) {

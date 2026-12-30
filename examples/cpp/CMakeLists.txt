@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.8)
+project(robot)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_BUILD_TYPE Release)
+find_package(rclcpp REQUIRED)
+find_package(unitree_go REQUIRED)
+add_executable(robot src/robot.cpp)
+target_link_libraries(robot rclcpp::rclcpp ${unitree_go_TARGETS})
+# Put the program beside robot.yaml.
+set_target_properties(robot PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})

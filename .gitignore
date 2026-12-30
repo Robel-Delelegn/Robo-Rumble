@@ -24,3 +24,4 @@ runs/
 ros/build/
 ros/install/
 ros/log/
+examples/cpp/robot

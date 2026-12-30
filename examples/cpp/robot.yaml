@@ -1,0 +1,5 @@
+standard: rc2
+robot_name: Cpp
+competitor: Example
+program: robot
+description: "A very small C++ node that only stands. Shows how to build one."

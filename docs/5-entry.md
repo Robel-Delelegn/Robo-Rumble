@@ -26,7 +26,8 @@ description: "Stays low."     # optional, up to 200 characters
 
 - Only these fields, one `field: value` per line. Letters of any alphabet are fine.
 - A `.py` program is started with the platform's Python. Any other file is run directly and must be executable, for example a compiled C++ node.
-  C++ entries should work, but **nobody has tested one yet**.
+  See [examples/cpp](../examples/cpp): `examples/cpp/build.sh` builds it, and it has played full matches. Build on Ubuntu 24.04 with ROS 2 Jazzy, and
+  send the built program, not only its source: nothing is compiled for you. Libraries that are not part of the software below must be in your folder.
 - If both robots have the same name, the match shows "(A)" and "(B)". If the colours are too similar, the second robot gets another one.
 
 ## Software you can rely on

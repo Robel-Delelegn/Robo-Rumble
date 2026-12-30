@@ -10,8 +10,9 @@ import pytest
 
 from helpers import EXAMPLES, make, node, quiet
 from sumo import match, ros, sim
+from sumo.entry import labels, load_entry
 from sumo.robot import HOLD
-from sumo.sensors import Sensors
+from sumo.sensors import Eyes, Sensors
 
 CLASSIC = EXAMPLES / "classic"
 
@@ -74,7 +75,8 @@ def imu(m):
 def video(m):
     import cv2
     pictures = [cv2.imdecode(np.frombuffer(d, np.uint8), cv2.IMREAD_COLOR) for d in (m.video720p, m.video360p, m.video180p)]
-    print("GOT video", [p.shape for p in pictures], [round(float(p.mean()), 1) for p in pictures], m.time_frame)
+    assert [p.shape for p in pictures] == [(720, 1280, 3), (360, 640, 3), (180, 320, 3)]
+    print("GOT video", *(hashlib.sha256(bytes(d)).hexdigest() for d in (m.video720p, m.video360p, m.video180p)), m.time_frame)
 node.create_subscription(PointCloud2, "/utlidar/cloud", cloud, 10)
 node.create_subscription(Imu, "/utlidar/imu", imu, 10)
 node.create_subscription(Go2FrontVideoData, "/frontvideostream", video, 10)
@@ -87,15 +89,20 @@ show("state", [m.tick], [x.q for x in s], [x.dq for x in s], [x.ddq for x in s],
 def test_topics_and_training_give_the_same_data(tmp_path, short):
     """What a program gets over ROS 2 equals what the training sensors give for the same round, bit for bit."""
     import hashlib
+
+    import cv2
     entry = make(tmp_path / "e", node(RECORD_STATE, RECORD))
     replay = match.play_match([entry, CLASSIC], 7, tmp_path / "log", say=quiet)
     got = [x.split()[1:] for x in (tmp_path / "log/log_A.txt").read_text().splitlines() if x.startswith("GOT")]
     got = got[next(i for i, x in enumerate(got) if x[0] == "state") + 1:]       # without the practice exchange
     r = replay.meta["rounds"][0]
-    names = [n for t in ros.TOPICS for n in ros.TOPICS[t] if not n.startswith("camera")]
-    arena = sim.Arena()
+    names = [n for t in ros.TOPICS for n in ros.TOPICS[t]]
+    arena, eyes = sim.Arena(), Eyes()
+    shown = labels(*(load_entry(e, tmp_path / f"copy{k}") for k, e in enumerate((entry, CLASSIC))))
+    paint = [[int(x["color"][i:i + 2], 16) / 255 for i in (1, 3, 5)] for x in shown]
+    eyes.colors([paint[r["sides"].index(side)] for side in (0, 1)])
     arena.reset(r["seed"], r["start_index"])
-    senses, stamp, want = Sensors(arena, names), None, dict(state=[], cloud=[], imu=[])
+    senses, stamp, taken, want = Sensors(arena, names, eyes), None, None, dict(state=[], cloud=[], imu=[], video=[])
     senses.reset(r["seed"], r["sides"][0])
 
     def note(kind, *values):
@@ -109,11 +116,15 @@ def test_topics_and_training_give_the_same_data(tmp_path, short):
             stamp = x["lidar_stamp"][0]
             p = x["lidar_points"][x["lidar_points"][:, :3].any(1)]
             note("cloud", *p.T, [stamp])
+        if x["camera_stamp"][0] != taken:               # the message holds the same picture as JPEG
+            taken = x["camera_stamp"][0]
+            jpegs = [cv2.imencode(".jpg", x[f"camera_{z}"][:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, ros.JPEG_QUALITY])[1]
+                     for z in ("720p", "360p", "180p")]
+            want["video"].append([*(hashlib.sha256(j.tobytes()).hexdigest() for j in jpegs), str(round(float(taken) * 1000))])
         arena.step(list(commands))
     for kind, expected in want.items():
-        assert [x[1] for x in got if x[0] == kind][:len(expected)] == expected, kind
-    video = [x for x in got if x[0] == "video"]
-    assert video and "(720," in video[0][1] and len(video) >= r["steps"] * 0.3 - 1
+        assert len(expected) > 30, kind
+        assert [x[1:] if kind == "video" else x[1] for x in got if x[0] == kind][:len(expected)] == expected, kind
 
 
 @pytest.mark.parametrize("code, word", [

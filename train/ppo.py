@@ -32,7 +32,8 @@ def main():
     p.add_argument("--minutes", type=float, default=20)
     p.add_argument("--fights", type=int, default=768)
     p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) * 2 // 3))
-    p.add_argument("--resume")
+    p.add_argument("--resume", help="last.pt of an earlier run, or of train/imitate.py")
+    p.add_argument("--entropy", type=float, default=0.001, help="how much trying new things is rewarded")
     p.add_argument("--opponents", default="statue=1,bulldozer=2,flanker=1,anchor=2,shovel=2,self=4",
                    help="share of fights per opponent")
     p.add_argument("--seed", type=int, default=0)
@@ -50,11 +51,15 @@ def main():
     log_std = nn.Parameter(torch.full((12,), -0.5, device=dev))
     params = [*actor.net.parameters(), *critic.parameters(), log_std]
     opt = torch.optim.Adam(params, lr=5e-4)
-    count = 1e-4
+    count, learning_from, turn = 1e-4, 0, 0
     if args.resume:
         saved = torch.load(args.resume, map_location=dev, weights_only=True)
-        actor.load_state_dict(saved["actor"]), critic.load_state_dict(saved["critic"])
-        log_std.data.copy_(saved["log_std"])
+        actor.load_state_dict(saved["actor"])
+        if "critic" in saved:
+            critic.load_state_dict(saved["critic"]), log_std.data.copy_(saved["log_std"])
+        else:                       # from imitate.py: small changes only, and first let the critic learn
+            log_std.data.fill_(-1.6)
+            learning_from = 40
         count = saved["count"]
     older = copy.deepcopy(actor)        # the self-play opponent: an earlier version of us
     lr, start, total, stats = 5e-4, time.time(), 0, {n: [0, 0, 0] for n in env.names}
@@ -112,15 +117,18 @@ def main():
                 ratio = (logp - L[i]).exp()
                 gain = torch.min(ratio * adv[i], ratio.clamp(1 - CLIP, 1 + CLIP) * adv[i]).mean()
                 value = (value_of(O[i], T[i]) - ret[i]).square().mean()
-                loss = -gain + 0.5 * value - 0.003 * dist.entropy().sum(-1).mean()
+                loss = 0.5 * value
+                if turn >= learning_from:
+                    loss = loss - gain - args.entropy * dist.entropy().sum(-1).mean()
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(params, 1.0)
                 opt.step()
             with torch.no_grad():
                 kl = (L[i] - logp).mean().item()
+        turn += 1
         # Keep the updates at a sensible size.
-        lr = max(1e-5, lr / 1.3) if kl > 0.02 else min(1e-3, lr * 1.1) if kl < 0.007 else lr
+        lr = lr if turn <= learning_from else max(1e-5, lr / 1.3) if kl > 0.02 else min(1e-3, lr * 1.1) if kl < 0.007 else lr
         opt.param_groups[0]["lr"] = lr
         with torch.no_grad():
             log_std.clamp_(-2.5, 0.0)

@@ -31,6 +31,7 @@ The same entries with the same `--seed` give the same match, to the last digit, 
 classical example against itself: five runs, three of them beside a training run and two with every core overloaded, were identical. It holds only if
 
 - your program has no randomness of its own (or a fixed seed), and
+- every program uses the same computer and graphics card, if it uses the camera, and
 - no command is missed. A miss depends on how busy the computer is.
 
 Without `--seed` every match gets a new random one. It decides the small changes of the start and the sensor noise, and is stored in the recording.

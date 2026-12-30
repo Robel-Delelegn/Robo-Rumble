@@ -119,6 +119,8 @@ class SumoEnv(gymnasium.Env):
         self.arena.reset(number, int(self.np_random.integers(len(sim.STARTS))))
         self.side = int(self.np_random.integers(2))
         self.sensors.reset(number, self.side)
+        if self.sensors.eyes:                   # entries choose their colours, so the camera must cope with any
+            self.sensors.eyes.colors(self.np_random.uniform(0, 1, (2, 3)))
         self.opponent.reset(dict(round=1, score=[0, 0]))
         self.before = state(self.arena)
         return self._read(), dict(truth=self.arena.truth(self.side))

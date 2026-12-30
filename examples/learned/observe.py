@@ -10,6 +10,7 @@ MOUNT = np.array([[math.cos(LIDAR_PITCH), 0, math.sin(LIDAR_PITCH)], [0, 1, 0],
                   [-math.sin(LIDAR_PITCH), 0, math.cos(LIDAR_PITCH)]])
 SECTORS, FAR = 24, 3.0
 SIZE = 12 + 12 + 2 + 3 + 12 + 2 + 1 + 2 * SECTORS
+BEAT = 2.2                              # steps per second: a clock the network can walk to
 KP, KD, REACH = 150.0, 1.5, 0.5         # motor gains, and how far an output of 1 moves a joint (rad)
 SENSORS = ("tick", "motor_q", "motor_dq", "imu_rpy", "imu_gyroscope", "lidar_points", "lidar_stamp")
 
@@ -33,7 +34,7 @@ class Observer:
         if points is not None:
             self.look(points)
             self.age = 0.0
-        beat = 2 * math.pi * 2.0 * now
+        beat = 2 * math.pi * BEAT * now
         return np.concatenate([q - STAND, 0.05 * np.asarray(dq), self.tilt, 0.25 * gyro, self.last,
                                [math.sin(beat), math.cos(beat), 5 * self.age], self.lidar]).astype(np.float32)
 

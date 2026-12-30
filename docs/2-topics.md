@@ -56,7 +56,8 @@ Find a field by its name in `fields`, not by a fixed position: the order inside 
 ## /frontvideostream
 
 `video720p`, `video360p` and `video180p` each hold one JPEG picture (1280 x 720, 640 x 360 and 320 x 180).
-`time_frame` is the time in ms on the clock of `tick`.
+`time_frame` is the time in ms on the clock of `tick`. The robots appear in the colours chosen in the two `robot.yaml` files, so don't rely on
+the opponent having a certain colour. Pictures show the ring, the walls and the opponent, without the audience and lettering of the match window.
 
 ```python
 picture = cv2.imdecode(np.frombuffer(message.video360p, np.uint8), cv2.IMREAD_COLOR)   # blue, green, red

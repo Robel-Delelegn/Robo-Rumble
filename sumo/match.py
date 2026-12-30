@@ -21,6 +21,8 @@ from . import sandbox, sim, standard
 from .entry import load_entry
 from .robot import OBS_SIZE, ROBOT, STAND
 
+STANDARD_KEY = "robo_rumble_standard"     # name of the ONNX metadata entry
+
 START_LIMIT = 30.0     # s for importing and creating the controller
 RESET_LIMIT = 10.0     # s for reset()
 STEP_LIMIT = 0.1       # s for one act()
@@ -29,6 +31,7 @@ ROUND_BUDGET = 30.0    # s for all act() calls of one round together
 LOG_KEEP, LOG_MAX = 200_000, 20_000_000    # bytes printed
 ROUNDS = len(sim.STARTS)   # one round from each starting position, all are played
 SUDDEN_DEATH = 3       # extra rounds at most, only while the score is level
+OPSET = (13, 23)       # ONNX operator set versions accepted
 MAX_STATE = 4096       # numbers of memory a model may carry from step to step
 
 
@@ -66,7 +69,8 @@ class Remote:
         self.used = self.took = 0.0
         if entry.kind == "model":
             try:
-                self._send(b"S", json.dumps(dict(obs_size=OBS_SIZE, motors=ROBOT.motors, max_state=MAX_STATE)).encode())
+                self._send(b"S", json.dumps(dict(obs_size=OBS_SIZE, motors=ROBOT.motors, max_state=MAX_STATE,
+                                                 opset=OPSET, standard_key=STANDARD_KEY)).encode())
             except Crash:
                 pass        # ready() reports it
 
@@ -116,8 +120,17 @@ class Remote:
         self.waiting = True
 
     def ready(self):
-        if self._receive(time.monotonic() + START_LIMIT) is None:
+        """Wait until it has loaded. Keeps what the worker says about a model in self.info."""
+        got = self._receive(time.monotonic() + START_LIMIT)
+        if got is None:
             raise Crash("took too long to start")
+        try:
+            info = json.loads(got[1] or b"{}")
+            self.info = dict(standard=CLEAN.sub(" ", str(info["standard"]))[:40] if info.get("standard") else None,
+                             opset=int(info.get("opset", 0)), numbers=int(info.get("numbers", 0)),
+                             memory=int(info.get("memory", 0)))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise Crash("sent garbage") from None
 
     def reset(self, info):
         # A late answer from the previous round may still be due.
@@ -249,22 +262,27 @@ def _match_winner(rounds):
     return None if a == b else int(b > a)
 
 
-def play_match(sources, seed=0, log_dir=None, view=None, say=print, isolated=True, prepare=None,
-               models_only=False):
-    """Play all rounds, plus sudden death if level. Returns a Replay. sources: two entry folders or ZIPs.
+def play_match(sources, seed=0, log_dir=None, say=print, isolated=True, names=(None, None), on_round=None):
+    """Play all rounds, plus sudden death if level. Returns a Replay. sources: two .onnx files or sparring folders.
 
-    prepare(entries) is called before anything runs and may raise to stop the match."""
+    on_round(replay so far, index) is called after every round."""
     if isolated:
         sandbox.check()     # a broken sandbox must stop the match, not make someone forfeit
     with tempfile.TemporaryDirectory(prefix="sumo_") as tmp:
         tmp = Path(tmp)
-        entries = [load_entry(s, tmp / f"entry{k}", models_only) for k, s in enumerate(sources)]
-        if prepare:
-            prepare(entries)
+        entries = [load_entry(s, tmp / f"entry{k}", names[k]) for k, s in enumerate(sources)]
         log_dir = Path(log_dir or tmp)
         log_dir.mkdir(parents=True, exist_ok=True)
         remotes, dead = [], [None, None]
         rounds, actions = [], []
+        created = datetime.datetime.now().isoformat(timespec="seconds")
+
+        def record():
+            return Replay(dict(
+                format=2, created=created,
+                entries=[dict(name=e.name, sha256=e.sha256, kind=e.kind) for e in entries],
+                seed=seed, isolated=isolated, standard=standard.stamp(), environment=sim.environment(),
+                rounds=list(rounds), score=_score(rounds), winner=_match_winner(rounds)), list(actions))
         try:
             for k in (0, 1):
                 (tmp / f"home{k}").mkdir()
@@ -276,28 +294,24 @@ def play_match(sources, seed=0, log_dir=None, view=None, say=print, isolated=Tru
                     dead[k] = str(e)
             arena = sim.Arena()
             while _undecided(rounds):
-                r, a = _play_round(arena, remotes, dead, len(rounds), seed, rounds, view,
-                                   [e.name for e in entries])
+                r, a = _play_round(arena, remotes, dead, len(rounds), seed, rounds)
                 rounds.append(r)
                 actions.append(a)
                 who = "draw" if r["winner"] is None else f"{entries[r['winner']].name} ({'AB'[r['winner']]}) wins"
                 notes = "".join(f"; {entries[k].name} is out: {dead[k]}" for k in (0, 1) if dead[k])
                 notes += "".join(f"; {entries[k].name}: {r['misses'][k]} missed steps" for k in (0, 1) if r["misses"][k])
                 say(f"  round {len(rounds)} ({r['start'].lower()}): {who} - {r['reason']} after {r['steps'] * sim.CONTROL_DT:.1f} s{notes}")
+                if on_round:
+                    on_round(record(), len(rounds) - 1)
                 if all(dead):
                     break
         finally:
             for remote in remotes:
                 remote.close()
-        meta = dict(format=2, created=datetime.datetime.now().isoformat(timespec="seconds"),
-                    entries=[dict(name=e.name, author=e.author, sha256=e.sha256, kind=e.kind) for e in entries],
-                    seed=seed, isolated=isolated, standard=standard.stamp(),
-                    environment=sim.environment(), rounds=rounds, score=_score(rounds),
-                    winner=_match_winner(rounds))
-        return Replay(meta, actions)
+        return record()
 
 
-def _play_round(arena, remotes, dead, index, match_seed, rounds, view, names):
+def _play_round(arena, remotes, dead, index, match_seed, rounds):
     seed = round_seed(match_seed, index)
     sides = [0, 1] if index % 2 == 0 else [1, 0]     # sides[k] = side of entry k
     start = start_index(index)
@@ -334,9 +348,6 @@ def _play_round(arena, remotes, dead, index, match_seed, rounds, view, names):
             break
         log.append(np.array(held))
         arena.step(log[-1])
-        if view and not view.show(arena, sides[0] == 1,
-                                  f"{names[0]} (red) {score[0]} : {score[1]} {names[1]} (blue)   round {index + 1}"):
-            view = None
     if any(dead):
         losers = [k for k in (0, 1) if dead[k]]
         reason = "forfeit"
@@ -348,6 +359,45 @@ def _play_round(arena, remotes, dead, index, match_seed, rounds, view, names):
                   private_errors=list(dead),     # each for its owner only
                   steps=arena.steps, misses=misses, missed_steps=missed, final_state=arena.state_hash())
     return result, np.array(log).reshape(-1, 2, ROBOT.motors)
+
+
+def inspect(source, name=None):
+    """Load a fighter exactly as a match does and let it act for a moment, standing alone.
+
+    Returns (info, notes). Raises EntryError or Crash with a message for its owner."""
+    sandbox.check()
+    notes = []
+    with tempfile.TemporaryDirectory(prefix="sumo_") as tmp:
+        tmp = Path(tmp)
+        entry = load_entry(source, tmp / "entry", name)
+        remote = Remote(entry, tmp / "log.txt", tmp)
+        try:
+            remote.ready()
+            arena, times, missed = sim.Arena(), [], 0
+            for start in range(ROUNDS):
+                arena.reset(start, start)
+                remote.reset(dict(round=start + 1, score=[0, 0]))
+                held = STAND
+                while arena.result is None and arena.steps < 50:
+                    remote.ask(arena.observe(0))
+                    wait_for_answers([remote])
+                    action = remote.answer()
+                    times.append(remote.took)
+                    missed += action is None
+                    held = held if action is None else action
+                    arena.step([held, STAND])
+        finally:
+            remote.close()
+    info = dict(remote.info, ms_typical=1000 * float(np.median(times)), ms_worst=1000 * max(times))
+    here = standard.latest()[0]
+    if entry.kind == "model" and info["standard"] != here:
+        notes.append(f"made for standard {info['standard']!r}, but this is {here!r}: export it again" if info["standard"]
+                     else f"the file does not say which standard it was made for (this is {here!r})")
+    if missed:
+        notes.append(f"{missed} of {len(times)} answers were invalid or too late")
+    if info["ms_typical"] / 1000 * sim.MAX_STEPS > ROUND_BUDGET:
+        notes.append("too slow: it would run out of thinking time in a long round")
+    return info, notes
 
 
 def verify(replay):

@@ -43,7 +43,7 @@ def ring_radius(t):
     return r["ring_radius"] * min(1.0, max(0.0, left))
 
 
-def _robot(color, visual):
+def _robot(visual):
     spec = mujoco.MjSpec.from_file(str(ROOT / ROBOT.xml))
     for key in list(spec.keys):
         spec.delete(key)
@@ -64,22 +64,15 @@ def _robot(color, visual):
         act.ctrllimited = False
         act.forcelimited = True
         act.forcerange = [-limit, limit]
-    if visual:
-        for mat in spec.materials:
-            if mat.name in ROBOT.tint_materials:
-                mat.rgba = color
     for kind, name in ((mujoco.mjtSensor.mjSENS_GYRO, "gyro"),
                        (mujoco.mjtSensor.mjSENS_ACCELEROMETER, "accel")):
         spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname=ROBOT.imu_site)
     return spec
 
 
-COLORS = ([0.85, 0.16, 0.14, 1], [0.13, 0.38, 0.85, 1])  # entry A red, entry B blue
-
-
 @lru_cache(maxsize=2)
 def build_model(visual=False):
-    """visual=False is the official physics model; visual=True adds meshes for watching."""
+    """visual=False is the official physics model; visual=True adds the meshes to look at."""
     r = RULES
     spec = mujoco.MjSpec()
     spec.modelname = "sumo"
@@ -87,23 +80,13 @@ def build_model(visual=False):
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.impratio = 100
     world = spec.worldbody
-    if visual:
-        spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1080
-        spec.visual.headlight.ambient = [0.35] * 3
-        spec.visual.headlight.diffuse = [0.45] * 3
-        spec.add_texture(name="sky", type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-                         builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
-                         rgb1=[0.55, 0.65, 0.75], rgb2=[0.12, 0.14, 0.2], width=256, height=1536)
-        world.add_light(pos=[1.5, -2, 5], dir=[-0.25, 0.35, -1], castshadow=True,
-                        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL, diffuse=[0.6] * 3)
-    world.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.05],
-                   rgba=[0.22, 0.24, 0.28, 1])
+    world.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.05])
     world.add_geom(name="ring", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
                    size=[r["ring_radius"], r["ring_height"] / 2, 0],
-                   pos=[0, 0, r["ring_height"] / 2], rgba=[0.86, 0.80, 0.68, 1])
+                   pos=[0, 0, r["ring_height"] / 2])
     for side in range(2):
         frame = world.add_frame()
-        spec.attach(_robot(COLORS[side], visual), prefix=f"r{side}_", frame=frame)
+        spec.attach(_robot(visual), prefix=f"r{side}_", frame=frame)
     return spec.compile()
 
 
@@ -134,6 +117,7 @@ class Arena:
             self.u.append(np.array([m.actuator(f"r{s}_{a}").id for a in ROBOT.actuators]))
             self.sensor.append((int(m.sensor(f"r{s}_gyro").adr[0]), int(m.sensor(f"r{s}_accel").adr[0])))
         self.all_v, self.all_u = np.concatenate(self.jv), np.concatenate(self.u)
+        self.last = [STAND.copy(), STAND.copy()]
         self.torque = np.tile(ROBOT.torque_nm, 2)
         self.top_speed = np.tile(ROBOT.speed_rad_s, 2)
 
@@ -156,6 +140,7 @@ class Arena:
             d.qpos[q + 3:q + 7] = (c, 0, 0, s) if side == 0 else (-s, 0, 0, c)
             d.qpos[self.jq[side]] = joints
             d.ctrl[self.u[side]] = STAND
+            self.last[side][:] = STAND
         mujoco.mj_forward(self.model, d)
         self.steps = 0
         self.down = [0, 0]
@@ -191,6 +176,7 @@ class Arena:
         o = self.data.qpos[self.q[other]:self.q[other] + 7]
         sign = 1.0 if side == 0 else -1.0
         dx, dy = sign * float(o[0]) - pos[0], sign * float(o[1]) - pos[1]
+        ox, oy = sign * float(d.qvel[self.v[other]]), sign * float(d.qvel[self.v[other] + 1])
         c, s = math.cos(yaw), math.sin(yaw)
         opp_pos, opp_quat = self._pose(other)
         opp_yaw = wrap(_heading(opp_quat) + math.pi - yaw)
@@ -198,8 +184,8 @@ class Arena:
         return np.concatenate([
             d.qpos[self.jq[side]], d.qvel[self.jv[side]],
             d.sensordata[gyro:gyro + 3], d.sensordata[accel:accel + 3],
-            gravity, vel, pos, [yaw, ring_radius(self.time)],
-            [c * dx + s * dy, -s * dx + c * dy], [opp_pos[2], opp_yaw, self.up(other), self.time]])
+            gravity, self.last[side], vel, pos, [yaw, ring_radius(self.time)],
+            [c * dx + s * dy, -s * dx + c * dy], [c * ox + s * oy, -s * ox + c * oy], [opp_pos[2], opp_yaw, self.up(other), self.time]])
 
     def advance(self, after_substep=None):
         """Physics for one control step. Motors weaken towards their top speed, like real
@@ -218,6 +204,7 @@ class Arena:
         assert self.result is None
         for side in range(2):
             self.data.ctrl[self.u[side]] = targets[side]
+            self.last[side][:] = targets[side]
         self.advance(after_substep)
         self.steps += 1
         radius = ring_radius(self.time)

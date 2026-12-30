@@ -1,7 +1,7 @@
 """The one place that says which robot is used. Everything else reads ROBOT.
 
 To swap the robot: add robots/<name>.json and its model, then change ACTIVE.
-The Python sparring robots and sumokit are written for the Go2 and need replacing with it.
+The Python sparring robots and sumokit are written for the Go2 and would need replacing.
 """
 import json
 from dataclasses import dataclass
@@ -17,7 +17,6 @@ ACTIVE = "go2"
 @dataclass(frozen=True)
 class Robot:
     name: str
-    status: str
     source: str
     license: str
     xml: str
@@ -49,22 +48,38 @@ JOINT_LOW, JOINT_HIGH = np.array([_model.joint(j).range for j in ROBOT.joints]).
 del _model
 
 N = ROBOT.motors
-# Everything a controller is told, in order. "Ring frame": origin at the ring centre, and
-# YOU always start on the negative x side, whichever side of the ring you are on.
-OBS_LAYOUT = [
-    ("joint_pos", N, "joint angles, rad"),
-    ("joint_vel", N, "joint speeds, rad/s"),
-    ("gyro", 3, "IMU angular velocity, body frame, rad/s"),
-    ("accel", 3, "IMU accelerometer, body frame, m/s^2"),
-    ("gravity", 3, "direction of down in the body frame; (0, 0, -1) when level"),
-    ("lin_vel", 3, "own velocity, body frame, m/s"),
-    ("pos", 3, "own body centre, ring frame, m; z is the height above the ring"),
-    ("yaw", 1, "own heading, ring frame, rad"),
-    ("ring_radius", 1, "current legal radius, m"),
-    ("opp_rel", 2, "opponent position seen from you: ahead, left, m"),
-    ("opp_height", 1, "opponent body centre above the ring, m"),
-    ("opp_yaw", 1, "opponent heading minus yours, rad (pi = facing you)"),
-    ("opp_up", 1, "1 = opponent upright, 0 = on its side, -1 = on its back"),
-    ("time", 1, "seconds since the round started"),
+ON_BOARD, ARENA = "robot", "arena"
+# Everything a model is told, in order: (name, size, unit, source, usual range, meaning).
+# "robot": the real robot has this sensor. "arena": measured from outside, like a camera
+# system above the ring would; a real Go2 does not know it by itself.
+# Ring frame: origin at the ring centre, and YOU always start on the negative x side.
+# Body frame: x ahead, y left, z up, fixed to your body. Heading frame: the same, but level.
+OBSERVATION = [
+    ("joint_pos", N, "rad", ON_BOARD, "joint range", "angle of each joint, in motor order"),
+    ("joint_vel", N, "rad/s", ON_BOARD, "+-30", "speed of each joint, in motor order"),
+    ("gyro", 3, "rad/s", ON_BOARD, "+-10", "IMU: turning speed, body frame"),
+    ("accel", 3, "m/s^2", ON_BOARD, "+-50, short peaks above", "IMU: accelerometer, body frame; about (0, 0, 9.8) when standing"),
+    ("gravity", 3, "", ON_BOARD, "-1 to 1", "IMU: direction of down, body frame; (0, 0, -1) when level"),
+    ("last_action", N, "rad", ON_BOARD, "joint range", "your previous answer as it was applied; the standing pose at the start"),
+    ("lin_vel", 3, "m/s", ARENA, "+-3", "your velocity, body frame"),
+    ("pos", 3, "m", ARENA, "x, y: +-1.5; z: 0 to 0.4", "your body centre, ring frame; z is the height above the ring"),
+    ("yaw", 1, "rad", ARENA, "-pi to pi", "your heading, ring frame"),
+    ("ring_radius", 1, "m", ARENA, "1.5 down to 0", "current size of the legal ring"),
+    ("opp_rel", 2, "m", ARENA, "+-3", "opponent's position seen from you: ahead, left (heading frame)"),
+    ("opp_vel", 2, "m/s", ARENA, "+-3", "opponent's velocity over the ground: ahead, left (your heading frame)"),
+    ("opp_height", 1, "m", ARENA, "0 to 0.4", "opponent's body centre above the ring"),
+    ("opp_yaw", 1, "rad", ARENA, "-pi to pi", "opponent's heading minus yours; pi = facing you"),
+    ("opp_up", 1, "", ARENA, "-1 to 1", "1 = opponent upright, 0 = on its side, -1 = on its back"),
+    ("time", 1, "s", ARENA, "0 to 50", "time since the round started"),
 ]
-OBS_SIZE = sum(n for _, n, _ in OBS_LAYOUT)
+OBS_SIZE = sum(o[1] for o in OBSERVATION)
+
+
+def obs_slice(name):
+    """Where an observation sits in the vector, for example obs[..., obs_slice("pos")]."""
+    at = 0
+    for o in OBSERVATION:
+        if o[0] == name:
+            return slice(at, at + o[1])
+        at += o[1]
+    raise KeyError(name)

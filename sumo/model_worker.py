@@ -4,6 +4,7 @@ The platform sends the observation, this program runs the model and sends back i
 There is no competitor code here, but a model file is still untrusted input.
 """
 import json
+import math
 import os
 import struct
 import sys
@@ -15,12 +16,14 @@ class Bad(Exception):
     """The model does not follow the standard; the message is shown to its owner."""
 
 
-def check_graph(onnx, model):
+def check_graph(onnx, model, opset):
     """Standard ONNX operators only, everything inside the one file."""
     standard = ("", "ai.onnx")
     for o in model.opset_import:
         if o.domain not in standard:
             raise Bad(f"only standard ONNX operators are allowed, not the set {o.domain[:60]!r}")
+        if not opset[0] <= o.version <= opset[1]:
+            raise Bad(f"the model uses ONNX opset {o.version}; allowed: {opset[0]} to {opset[1]}")
     if model.functions:
         raise Bad("custom functions are not allowed in the model")
 
@@ -51,18 +54,21 @@ def describe(items):
     return ", ".join(f"{i.name[:40]} {i.type} {i.shape}" for i in items[:6]) or "nothing"
 
 
-def open_model(path, obs_size, motors, max_state):
+def open_model(path, obs_size, motors, max_state, opset, standard_key):
     import numpy as np
     import onnx
     import onnxruntime as ort
     ort.set_default_logger_severity(3)
     try:
         model = onnx.load(path, load_external_data=False)
-        check_graph(onnx, model)
+        check_graph(onnx, model, opset)
     except Bad:
         raise
     except Exception as e:
-        raise Bad(f"model.onnx is not a readable ONNX file ({type(e).__name__})") from None
+        raise Bad(f"this is not a readable ONNX file ({type(e).__name__})") from None
+    info = dict(standard=next((p.value for p in model.metadata_props if p.key == standard_key), None),
+                opset=max(o.version for o in model.opset_import),
+                numbers=sum(math.prod(t.dims) for t in model.graph.initializer))
     del model
     options = ort.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
@@ -107,7 +113,8 @@ def open_model(path, obs_size, motors, max_state):
         if out[0].shape != (1, motors) or (memory is not None and out[1].shape != memory.shape):
             raise Bad("the model's output shape changes while running")
         return out[0][0], out[1] if memory is not None else None
-    return run, state
+    info["memory"] = 0 if state is None else state.shape[1]
+    return run, state, info
 
 
 def main(_, folder, packages):
@@ -128,10 +135,10 @@ def main(_, folder, packages):
     try:
         kind, size = struct.unpack("<cI", read(5))
         setup = json.loads(read(size))
-        run, zero = open_model(os.path.join(folder, "model.onnx"), **setup)
+        run, zero, info = open_model(os.path.join(folder, "model.onnx"), **setup)
         run([0.0] * setup["obs_size"], zero)      # the first call is slow; do it now
         memory = zero
-        answer(b"K")
+        answer(b"K", json.dumps(info).encode()[:4000])
         while True:
             kind, size = struct.unpack("<cI", read(5))
             body = read(size)

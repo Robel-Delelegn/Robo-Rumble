@@ -1,6 +1,6 @@
-"""Starter kit for controllers. Inside an entry: `import sumokit`.
+"""Walking helpers for the Python sparring robots (`import sumokit`). Go2 only.
 
-Needs only numpy, so you can also copy this file into your entry and change it.
+Fighters for the competition are trained models and do not use this file.
 Leg order is FL, FR, RL, RR; each leg has hip (sideways), thigh, calf.
 """
 import math
@@ -8,24 +8,11 @@ import numpy as np
 
 DT = 0.02  # seconds between two calls of act()
 
-# Everything a controller is told, in order. "Ring frame": origin at the ring
-# centre, and YOU always start at negative x facing +x, on either side.
+# The observation, as in robot.py, which explains every item (a test keeps them the same).
 OBS_LAYOUT = [
-    ("joint_pos", 12),        # rad
-    ("joint_vel", 12),        # rad/s
-    ("gyro", 3),              # IMU: angular velocity, body frame, rad/s
-    ("accel", 3),             # IMU: accelerometer, body frame, m/s^2
-    ("gravity", 3),           # direction of "down" in the body frame; (0,0,-1) when level
-    ("lin_vel", 3),           # own velocity, body frame, m/s
-    ("pos", 3),               # own body centre, ring frame, m (z is above the ring surface)
-    ("yaw", 1),               # own heading, ring frame, rad
-    ("ring_radius", 1),       # current legal radius, m
-    ("opp_rel", 2),           # opponent position seen from you: (ahead, left), m
-    ("opp_height", 1),        # opponent body centre above the ring surface, m
-    ("opp_yaw", 1),           # opponent heading minus yours, rad (pi = facing you)
-    ("opp_up", 1),            # 1 = opponent upright, 0 = on its side, -1 = on its back
-    ("time", 1),              # seconds since the round started
-]
+    ("joint_pos", 12), ("joint_vel", 12), ("gyro", 3), ("accel", 3), ("gravity", 3), ("last_action", 12),
+    ("lin_vel", 3), ("pos", 3), ("yaw", 1), ("ring_radius", 1), ("opp_rel", 2), ("opp_vel", 2),
+    ("opp_height", 1), ("opp_yaw", 1), ("opp_up", 1), ("time", 1)]
 OBS_SIZE = sum(n for _, n in OBS_LAYOUT)
 
 STAND = np.array([0.0, 0.9, -1.8] * 4)

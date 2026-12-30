@@ -1,7 +1,6 @@
 {
  "robot": {
   "name": "Unitree Go2",
-  "status": "placeholder until the competition robot is chosen",
   "source": "MuJoCo Menagerie, folder unitree_go2, commit 0b8773ab17a2472e819ac366cd9f73d4df352435",
   "total_mass_kg": 15.206408,
   "motors": 12,
@@ -158,87 +157,149 @@
  },
  "observation": [
   {
+   "index": "0-11",
    "name": "joint_pos",
-   "size": 12,
-   "meaning": "joint angles, rad"
+   "unit": "rad",
+   "source": "robot",
+   "usual_range": "joint range",
+   "meaning": "angle of each joint, in motor order"
   },
   {
+   "index": "12-23",
    "name": "joint_vel",
-   "size": 12,
-   "meaning": "joint speeds, rad/s"
+   "unit": "rad/s",
+   "source": "robot",
+   "usual_range": "+-30",
+   "meaning": "speed of each joint, in motor order"
   },
   {
+   "index": "24-26",
    "name": "gyro",
-   "size": 3,
-   "meaning": "IMU angular velocity, body frame, rad/s"
+   "unit": "rad/s",
+   "source": "robot",
+   "usual_range": "+-10",
+   "meaning": "IMU: turning speed, body frame"
   },
   {
+   "index": "27-29",
    "name": "accel",
-   "size": 3,
-   "meaning": "IMU accelerometer, body frame, m/s^2"
+   "unit": "m/s^2",
+   "source": "robot",
+   "usual_range": "+-50, short peaks above",
+   "meaning": "IMU: accelerometer, body frame; about (0, 0, 9.8) when standing"
   },
   {
+   "index": "30-32",
    "name": "gravity",
-   "size": 3,
-   "meaning": "direction of down in the body frame; (0, 0, -1) when level"
+   "unit": "-",
+   "source": "robot",
+   "usual_range": "-1 to 1",
+   "meaning": "IMU: direction of down, body frame; (0, 0, -1) when level"
   },
   {
+   "index": "33-44",
+   "name": "last_action",
+   "unit": "rad",
+   "source": "robot",
+   "usual_range": "joint range",
+   "meaning": "your previous answer as it was applied; the standing pose at the start"
+  },
+  {
+   "index": "45-47",
    "name": "lin_vel",
-   "size": 3,
-   "meaning": "own velocity, body frame, m/s"
+   "unit": "m/s",
+   "source": "arena",
+   "usual_range": "+-3",
+   "meaning": "your velocity, body frame"
   },
   {
+   "index": "48-50",
    "name": "pos",
-   "size": 3,
-   "meaning": "own body centre, ring frame, m; z is the height above the ring"
+   "unit": "m",
+   "source": "arena",
+   "usual_range": "x, y: +-1.5; z: 0 to 0.4",
+   "meaning": "your body centre, ring frame; z is the height above the ring"
   },
   {
+   "index": "51",
    "name": "yaw",
-   "size": 1,
-   "meaning": "own heading, ring frame, rad"
+   "unit": "rad",
+   "source": "arena",
+   "usual_range": "-pi to pi",
+   "meaning": "your heading, ring frame"
   },
   {
+   "index": "52",
    "name": "ring_radius",
-   "size": 1,
-   "meaning": "current legal radius, m"
+   "unit": "m",
+   "source": "arena",
+   "usual_range": "1.5 down to 0",
+   "meaning": "current size of the legal ring"
   },
   {
+   "index": "53-54",
    "name": "opp_rel",
-   "size": 2,
-   "meaning": "opponent position seen from you: ahead, left, m"
+   "unit": "m",
+   "source": "arena",
+   "usual_range": "+-3",
+   "meaning": "opponent's position seen from you: ahead, left (heading frame)"
   },
   {
+   "index": "55-56",
+   "name": "opp_vel",
+   "unit": "m/s",
+   "source": "arena",
+   "usual_range": "+-3",
+   "meaning": "opponent's velocity over the ground: ahead, left (your heading frame)"
+  },
+  {
+   "index": "57",
    "name": "opp_height",
-   "size": 1,
-   "meaning": "opponent body centre above the ring, m"
+   "unit": "m",
+   "source": "arena",
+   "usual_range": "0 to 0.4",
+   "meaning": "opponent's body centre above the ring"
   },
   {
+   "index": "58",
    "name": "opp_yaw",
-   "size": 1,
-   "meaning": "opponent heading minus yours, rad (pi = facing you)"
+   "unit": "rad",
+   "source": "arena",
+   "usual_range": "-pi to pi",
+   "meaning": "opponent's heading minus yours; pi = facing you"
   },
   {
+   "index": "59",
    "name": "opp_up",
-   "size": 1,
+   "unit": "-",
+   "source": "arena",
+   "usual_range": "-1 to 1",
    "meaning": "1 = opponent upright, 0 = on its side, -1 = on its back"
   },
   {
+   "index": "60",
    "name": "time",
-   "size": 1,
-   "meaning": "seconds since the round started"
+   "unit": "s",
+   "source": "arena",
+   "usual_range": "0 to 50",
+   "meaning": "time since the round started"
   }
  ],
+ "observation_noise": "none, and no delay: the values are exact, from the moment before your answer is used",
  "model": {
-  "input": "obs: float32 [1, 47]",
+  "input": "obs: float32 [1, 61]",
   "output": "action: float32 [1, 12]",
   "action_meaning": "target angle of each joint in rad, in motor order; clipped to the joint range",
+  "action_example": "stand still = 0.0, 0.9, -1.8 for every leg",
   "optional_memory": "state_in / state_out: float32 [1, S], S up to 4096; zero at the start of each round",
   "runtime": "ONNX Runtime 1.32.0, processor only, one thread",
-  "operators": "standard ONNX operators only, no custom operators, no external data files"
+  "opset": "13 to 23",
+  "operators": "standard ONNX operators only, no custom operators, no external data files",
+  "normalization": "put any scaling inside the model; the platform sends and expects plain units"
  },
  "entry": {
-  "zip_contents": "exactly manifest.json and model.onnx",
-  "manifest": "{\"competitor\": \"...\", \"robot\": \"...\", \"standard\": \"...\"}, each 1 to 40 characters",
+  "file": "one .onnx file with the weights inside",
+  "metadata": "robo_rumble_standard = the name of this standard (the export tool writes it)",
   "max_model_mb": 50,
   "isolation": "no network, no other files, no access to the opponent"
  },
@@ -259,15 +320,15 @@
   "knocked_over": "tilted more than 60 degrees for 3.0 s",
   "draw": "both lose in the same control step"
  },
- "model_sha256": "3068e40d37ce5b564809a741324880524c7c9df3dbdafee29a8505460c978631",
+ "model_sha256": "0565f42f8f435680fd13b7b0733f28c2267e8d1f405fa8fbaa6d614486abdcd9",
  "files": {
-  "sumo/robot.py": "92dd991a5fb38d97ddb9d28f4a8b3e1143b8e5ae00eb5e8f9e510bc0586b587c",
-  "sumo/sim.py": "d0a89fa3805b683cd0035232da284207f1dd884607b5fd0abc6859fa25a0cc04",
-  "sumo/match.py": "10597f16b4b5eafc02bb1573225a00745257d6d7c14b14c9a0a842837428a1df",
-  "sumo/entry.py": "3c954a26f0389673e85874d856d7bc8d8816b655498ce30ea603112995f2f594",
-  "sumo/model_worker.py": "dcaff91b5c14cf2c1e0643aff755009cd5e8558e19520849eb193377a474224b",
+  "sumo/robot.py": "1abef9ebfd696813bc8fd1db3c4e94a2a918bfd111dee75fb09f1649168049fa",
+  "sumo/sim.py": "0da65408062e3cdc98d1bafdd17abe90cc3d94c326c225713ea5980b619901c5",
+  "sumo/match.py": "58aca4284eb86c5d127265af888e6bebae41f90e45713aa0b3f2130acbf50ad5",
+  "sumo/entry.py": "c61aac7d7dce16087a983e2a8358149a2ee9728fd63a963455e28ec09fa53c10",
+  "sumo/model_worker.py": "f24619aa939159213f7f658691ad48d106600b18bc75fc3c62b6485099b7c079",
   "sumo/sandbox.py": "66164b6b91e7d87d4843632707474a8dba98d508a1528f2961a1893ff8405086",
-  "robots/go2.json": "936d71a3829bfa5d3b9f08951dfa315dc1c772d1eea6ce5983619c5e3560ccea",
+  "robots/go2.json": "35852025d26dfe2ba11e539a5090a66cb79a3edc8fd3b1250bcccdc76a981b20",
   "assets/unitree_go2/go2.xml": "50adb09a4365293e2acdaf2010ae35a82b0f09fea18ae51806fef91e310ed04a"
  }
 }

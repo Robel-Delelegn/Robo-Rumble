@@ -1,22 +1,27 @@
-"""Command line: python -m sumo <command>. See README.md."""
+"""Command line: ./play <command>. See README.md."""
 import argparse
 import datetime
 import itertools
 import os
 import re
+import secrets
 import sys
 from pathlib import Path
 
 
 def slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:24] or "entry"
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:24] or "fighter"
 
 
-def play(a, b, seed, out, view=None, say=print, isolated=True):
-    from .match import play_match
+def new_folder(out, a, b):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-    folder = Path(out) / f"{stamp}_{slug(Path(a).stem)}_vs_{slug(Path(b).stem)}"
-    replay = play_match([a, b], seed, folder, view, say, isolated)
+    return Path(out) / f"{stamp}_{slug(a)}_vs_{slug(b)}"
+
+
+def play(a, b, seed, out, say=print, isolated=True, names=(None, None)):
+    from .match import play_match
+    folder = new_folder(out, names[0] or Path(a).stem, names[1] or Path(b).stem)
+    replay = play_match([a, b], seed, folder, say, isolated, names)
     replay.save(folder / "match.sumo")
     return replay, folder
 
@@ -28,20 +33,58 @@ def headline(replay):
     return f"{names[0]} {m['score'][0]} : {m['score'][1]} {names[1]}  ->  {end}"
 
 
-def cmd_match(args):
-    from .show import LiveView, export_video
-    print(f"{args.a} (red) vs {args.b} (blue), seed {args.seed}")
-    view = LiveView() if args.view else None
+def check(path):
+    """Print the result of the official check. Returns True if the fighter may compete."""
+    from .entry import EntryError
+    from .match import Crash, inspect
     try:
-        replay, folder = play(args.a, args.b, args.seed, args.out, view, isolated=not args.no_sandbox)
-    finally:
-        if view:
-            view.close()
+        info, notes = inspect(path)
+    except EntryError as e:
+        print(f"NOT OK  {e}")
+        return False
+    except Crash as e:
+        print(f"NOT OK  {path}: {e}")
+        return False
+    print(f"OK      {path}")
+    if info["opset"]:
+        memory = f", memory of {info['memory']} numbers" if info["memory"] else ""
+        print(f"        {info['numbers']:,} weights, opset {info['opset']}{memory}")
+    print(f"        answers in {info['ms_typical']:.1f} ms, slowest {info['ms_worst']:.1f} ms (limit 100 ms)")
+    for n in notes:
+        print(f"        WARNING: {n}")
+    return True
+
+
+def cmd_check(args):
+    if not all([check(p) for p in args.models]):
+        sys.exit(1)
+
+
+def cmd_fight(args):
+    from . import standard
+    from .window import Show
+    print(f"{standard.NAME} {standard.require()['name']}")
+    if not all([check(p) for p in (args.a, args.b)]):
+        sys.exit("The fight did not start: fix the file marked NOT OK.")
+    names = args.names or [None, None]
+    seed = secrets.randbelow(2**31) if args.seed is None else args.seed
+    folder = new_folder(args.out, names[0] or Path(args.a).stem, names[1] or Path(args.b).stem)
+    show = Show()
+    replay = show.fight([args.a, args.b], names, seed, folder, window=not args.no_window)
+    if replay is None:
+        sys.exit("The window was closed before the fight started.")
     print(headline(replay))
     print(f"replay: {folder / 'match.sumo'}")
     if args.video:
-        export_video(replay, folder / "match.mp4")
-        print(f"video:  {folder / 'match.mp4'}")
+        print("making the video ...")
+        print(f"video:  {show.video(folder / 'match.mp4')}")
+    show.close()
+
+
+def cmd_match(args):
+    replay, folder = play(args.a, args.b, args.seed, args.out, isolated=not args.no_sandbox)
+    print(headline(replay))
+    print(f"replay: {folder / 'match.sumo'}")
 
 
 def _job(job):
@@ -52,7 +95,7 @@ def _job(job):
 def cmd_tournament(args):
     from concurrent.futures import ProcessPoolExecutor
     if len(args.entries) < 2:
-        sys.exit("A tournament needs at least two entries.")
+        sys.exit("A tournament needs at least two fighters.")
     out = Path(args.out) / ("tournament_" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     jobs = []
     for n, (i, j) in enumerate(itertools.combinations(range(len(args.entries)), 2)):
@@ -70,7 +113,7 @@ def cmd_tournament(args):
                 key = "drawn" if meta["winner"] is None else "won" if meta["winner"] == k else "lost"
                 row[key] += 1
                 row["points"] += {"won": 3, "drawn": 1, "lost": 0}[key]
-    lines = [f"{'entry':32}{'points':>7}{'won':>5}{'drawn':>6}{'lost':>5}{'rounds +/-':>11}"]
+    lines = [f"{'fighter':32}{'points':>7}{'won':>5}{'drawn':>6}{'lost':>5}{'rounds +/-':>11}"]
     for e, r in sorted(table.items(), key=lambda x: (-x[1]["points"], -x[1]["rounds"])):
         lines.append(f"{e[-31:]:32}{r['points']:7}{r['won']:5}{r['drawn']:6}{r['lost']:5}{r['rounds']:+11}")
     print("\n" + "\n".join(lines))
@@ -83,112 +126,88 @@ def cmd_verify(args):
     bad = 0
     for path in args.replays:
         try:
-            problems, notes = verify(Replay.load(path))
+            level, problems, notes = verify(Replay.load(path))
         except Exception as e:
-            problems, notes = [f"unreadable replay: {type(e).__name__}: {e}"], []
-        for n in notes:
-            print(f"  note: {n}")
-        for p in problems:
-            print(f"  PROBLEM: {p}")
-        print(f"{'FAILED  ' if problems else 'VERIFIED'} {path}")
-        bad += bool(problems)
+            level, problems, notes = "FAILED", [f"unreadable replay: {type(e).__name__}: {e}"], []
+        print(f"{level:12} {path}")
+        for text in [*(f"note: {n}" for n in notes), *(f"PROBLEM: {p}" for p in problems)]:
+            print(f"             {text}")
+        bad += level == "FAILED"
     sys.exit(1 if bad else 0)
+
+
+def cmd_watch(args):
+    from .match import Replay
+    from .window import Show
+    show = Show()
+    show.replay(Replay.load(args.replay))
+    show.close()
 
 
 def cmd_video(args):
     from .match import Replay
-    from .show import export_video
-    out = args.out or str(Path(args.replay).with_suffix(".mp4"))
-    export_video(Replay.load(args.replay), out)
-    print(out)
-
-
-def cmd_view(args):
-    from .match import Replay
-    from .show import view_replay
-    view_replay(Replay.load(args.replay), args.speed)
-
-
-def cmd_check(args):
-    import tempfile
-    from .entry import load_entry
-    with tempfile.TemporaryDirectory() as tmp:
-        e = load_entry(args.entry, Path(tmp) / "entry")
-        print(f"{e.name} by {e.author} ({e.kind})")
-    replay, folder = play(args.entry, str(Path(__file__).resolve().parent.parent / "entries/anchor"), 0, args.out)
-    print(headline(replay))
-    if any(r["forfeit"] and r["winner"] == 1 for r in replay.meta["rounds"]):
-        print((folder / "log_A.txt").read_text(errors="replace")[-3000:])
-        sys.exit("The entry crashed. Its output is above.")
-    print("The entry loads and plays.")
+    from .window import Show
+    show = Show()
+    show.replay(Replay.load(args.replay), window=False)
+    print(show.video(args.out or Path(args.replay).with_suffix(".mp4")))
+    show.close()
 
 
 def cmd_standard(args):
     from . import standard
     if args.action != "check":
-        print("wrote", standard.draft() if args.action == "draft" else standard.declare())
-    print(f"{standard.NAME} '{standard.require()['name']}' matches the code.")
-
-
-def cmd_serve(args):
-    from .web.server import serve
-    serve(args)
-
-
-def cmd_password(args):
-    from .web.server import set_password
-    set_password(args.name)
+        print("wrote", standard.update() if args.action == "update" else standard.declare())
+    print(f"{standard.NAME} {standard.require()['name']} matches the code.")
 
 
 def main():
-    p = argparse.ArgumentParser(prog="python -m sumo", description="Robot sumo")
-    sub = p.add_subparsers(required=True)
+    p = argparse.ArgumentParser(prog="./play", description="Robo-Rumble: robot sumo between two trained models")
+    sub = p.add_subparsers(required=True, metavar="command")
 
-    def add(name, fn, text, out=True):
+    def add(name, fn, text, out=False):
         c = sub.add_parser(name, help=text, description=text)
         c.set_defaults(fn=fn)
         if out:
-            c.add_argument("--out", default="matches", help="folder for replays")
+            c.add_argument("--out", default="matches", help="folder for results")
         return c
 
-    c = add("match", cmd_match, "play one match between two entries")
+    c = add("fight", cmd_fight, "the competition: two .onnx models, five rounds, in a window", True)
+    c.add_argument("a", help="first model (red)"), c.add_argument("b", help="second model (blue)")
+    c.add_argument("--names", nargs=2, metavar=("RED", "BLUE"))
+    c.add_argument("--seed", type=int, help="repeat the same small start variations (default: random)")
+    c.add_argument("--video", action="store_true", help="also save an MP4")
+    c.add_argument("--no-window", action="store_true", help="only compute the result")
+    c = add("check", cmd_check, "test whether a model may compete; run this before sending it")
+    c.add_argument("models", nargs="+")
+    c = add("watch", cmd_watch, "watch a saved fight again")
+    c.add_argument("replay")
+    c = add("video", cmd_video, "turn a saved fight into an MP4")
+    c.add_argument("replay"), c.add_argument("--out")
+    c = add("verify", cmd_verify, "compute saved fights again and compare the results")
+    c.add_argument("replays", nargs="+")
+    c = add("match", cmd_match, "a quick match without a window; also takes sparring folders", True)
     c.add_argument("a"), c.add_argument("b")
     c.add_argument("--seed", type=int, default=0)
-    c.add_argument("--view", action="store_true", help="watch live in a window")
-    c.add_argument("--no-sandbox", action="store_true", help="run without isolation: only for code you trust")
-    c.add_argument("--video", action="store_true", help="also write an MP4")
-    c = add("tournament", cmd_tournament, "everyone plays everyone")
-    c.add_argument("entries", nargs="+")
+    c.add_argument("--no-sandbox", action="store_true", help="run sparring code without isolation (trusted code only)")
+    c = add("tournament", cmd_tournament, "everyone against everyone, without a window", True)
+    c.add_argument("entries", nargs="+", help="models or sparring folders")
     c.add_argument("--matches", type=int, default=2, help="matches per pair")
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 4)))
-    c = add("verify", cmd_verify, "re-simulate replays and check the results", out=False)
-    c.add_argument("replays", nargs="+")
-    c = add("video", cmd_video, "turn a replay into an MP4", out=False)
-    c.add_argument("replay"), c.add_argument("--out")
-    c = add("view", cmd_view, "watch a replay in a window", out=False)
-    c.add_argument("replay"), c.add_argument("--speed", type=float, default=1.0)
-    c = add("check", cmd_check, "test that an entry loads and can play")
-    c.add_argument("entry")
-    c = add("standard", cmd_standard, "check the published standard, or declare a new version", out=False)
-    c.add_argument("action", nargs="?", choices=["check", "draft", "declare"], default="check")
-    c = add("serve", cmd_serve, "start the web platform", out=False)
-    c.add_argument("--host"), c.add_argument("--port", type=int), c.add_argument("--data")
-    c = add("password", cmd_password, "set a new password for someone who forgot theirs", out=False)
-    c.add_argument("name")
+    c = add("standard", cmd_standard, "check that the code still matches the published standard")
+    c.add_argument("action", nargs="?", choices=["check", "update", "declare"], default="check")
     args = p.parse_args()
-    # Must be set before mujoco is imported. EGL renders without a window.
-    if getattr(args, "video", False) or args.fn is cmd_video:
-        os.environ.setdefault("MUJOCO_GL", "egl")
     from .entry import EntryError
     from .sandbox import SandboxError
     from .standard import StandardError
     try:
         args.fn(args)
+    except EntryError as e:
+        sys.exit(f"Fighter rejected: {e}")
     except (SandboxError, StandardError) as e:
         sys.exit(f"Stopped: {e}")
-    except EntryError as e:
-        sys.exit(f"Entry rejected: {e}")
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")
 
 
 if __name__ == "__main__":

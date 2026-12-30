@@ -1,6 +1,5 @@
 {
  "name": "Unitree Go2",
- "status": "placeholder until the competition robot is chosen",
  "source": "MuJoCo Menagerie, folder unitree_go2, commit 0b8773ab17a2472e819ac366cd9f73d4df352435",
  "license": "BSD-3-Clause, see assets/unitree_go2/LICENSE",
  "xml": "assets/unitree_go2/go2.xml",

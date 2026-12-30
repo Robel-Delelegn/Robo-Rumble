@@ -1,15 +1,14 @@
-# Sumo Standard: draft
+# Robo-Rumble Standard: rc1
 
 Written by `./play standard`; do not edit by hand.
 
-This is a draft. The robot has not been chosen yet, so do not train a final model on it.
+**This is a release candidate and may still change.** Fine for trying out training; wait for v1 before training your final model.
 
 ## Robot
 
 |  |  |
 |---|---|
 | Name | Unitree Go2 |
-| Status | placeholder until the competition robot is chosen |
 | Source | MuJoCo Menagerie, folder unitree_go2, commit 0b8773ab17a2472e819ac366cd9f73d4df352435 |
 | Total mass (kg) | 15.206408 |
 | Motors | 12 |
@@ -38,40 +37,54 @@ This is a draft. The robot has not been chosen yet, so do not train a final mode
 
 ## What your model receives (obs), in order
 
-| Name | Size | Meaning |
-|---|---|---|
-| joint_pos | 12 | joint angles, rad |
-| joint_vel | 12 | joint speeds, rad/s |
-| gyro | 3 | IMU angular velocity, body frame, rad/s |
-| accel | 3 | IMU accelerometer, body frame, m/s^2 |
-| gravity | 3 | direction of down in the body frame; (0, 0, -1) when level |
-| lin_vel | 3 | own velocity, body frame, m/s |
-| pos | 3 | own body centre, ring frame, m; z is the height above the ring |
-| yaw | 1 | own heading, ring frame, rad |
-| ring_radius | 1 | current legal radius, m |
-| opp_rel | 2 | opponent position seen from you: ahead, left, m |
-| opp_height | 1 | opponent body centre above the ring, m |
-| opp_yaw | 1 | opponent heading minus yours, rad (pi = facing you) |
-| opp_up | 1 | 1 = opponent upright, 0 = on its side, -1 = on its back |
-| time | 1 | seconds since the round started |
+| Index | Name | Unit | Source | Usual range | Meaning |
+|---|---|---|---|---|---|
+| 0-11 | joint_pos | rad | robot | joint range | angle of each joint, in motor order |
+| 12-23 | joint_vel | rad/s | robot | +-30 | speed of each joint, in motor order |
+| 24-26 | gyro | rad/s | robot | +-10 | IMU: turning speed, body frame |
+| 27-29 | accel | m/s^2 | robot | +-50, short peaks above | IMU: accelerometer, body frame; about (0, 0, 9.8) when standing |
+| 30-32 | gravity | - | robot | -1 to 1 | IMU: direction of down, body frame; (0, 0, -1) when level |
+| 33-44 | last_action | rad | robot | joint range | your previous answer as it was applied; the standing pose at the start |
+| 45-47 | lin_vel | m/s | arena | +-3 | your velocity, body frame |
+| 48-50 | pos | m | arena | x, y: +-1.5; z: 0 to 0.4 | your body centre, ring frame; z is the height above the ring |
+| 51 | yaw | rad | arena | -pi to pi | your heading, ring frame |
+| 52 | ring_radius | m | arena | 1.5 down to 0 | current size of the legal ring |
+| 53-54 | opp_rel | m | arena | +-3 | opponent's position seen from you: ahead, left (heading frame) |
+| 55-56 | opp_vel | m/s | arena | +-3 | opponent's velocity over the ground: ahead, left (your heading frame) |
+| 57 | opp_height | m | arena | 0 to 0.4 | opponent's body centre above the ring |
+| 58 | opp_yaw | rad | arena | -pi to pi | opponent's heading minus yours; pi = facing you |
+| 59 | opp_up | - | arena | -1 to 1 | 1 = opponent upright, 0 = on its side, -1 = on its back |
+| 60 | time | s | arena | 0 to 50 | time since the round started |
 
-## Your model
+## About the observation
 
 |  |  |
 |---|---|
-| Input | obs: float32 [1, 47] |
+| Source | robot: a real Go2 has this sensor. arena: measured from outside; a real Go2 does not know it |
+| Ring frame | origin at the ring centre; you always start on the negative x side, whichever side you are on |
+| Body frame | x ahead, y left, z up, fixed to the body. Heading frame: the same, but kept level |
+| Noise and delay | none, and no delay: the values are exact, from the moment before your answer is used |
+
+## Your model's input and output
+
+|  |  |
+|---|---|
+| Input | obs: float32 [1, 61] |
 | Output | action: float32 [1, 12] |
 | Action meaning | target angle of each joint in rad, in motor order; clipped to the joint range |
+| Action example | stand still = 0.0, 0.9, -1.8 for every leg |
 | Optional memory | state_in / state_out: float32 [1, S], S up to 4096; zero at the start of each round |
 | Runtime | ONNX Runtime 1.32.0, processor only, one thread |
+| Opset | 13 to 23 |
 | Operators | standard ONNX operators only, no custom operators, no external data files |
+| Normalization | put any scaling inside the model; the platform sends and expects plain units |
 
-## Your ZIP file
+## Your file
 
 |  |  |
 |---|---|
-| Zip contents | exactly manifest.json and model.onnx |
-| Manifest | {"competitor": "...", "robot": "...", "standard": "..."}, each 1 to 40 characters |
+| File | one .onnx file with the weights inside |
+| Metadata | robo_rumble_standard = the name of this standard (the export tool writes it) |
 | Max model (MB) | 50 |
 | Isolation | no network, no other files, no access to the opponent |
 

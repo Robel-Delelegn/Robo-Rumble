@@ -14,3 +14,8 @@ data/
 .env*
 *.key
 *.pem
+# trained models: your fighter is secret until the match
+*.onnx
+*.pt
+*.pth
+runs/

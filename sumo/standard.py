@@ -1,7 +1,7 @@
 """The published standard: robot, ring, limits and rules as one frozen, hashed document.
 
 current() collects everything from the running code. standard/<name>.json is the frozen
-copy: 'draft' until a version is declared. Matches on the site only run while both are identical.
+copy: the release candidate until v1 is declared. `./play fight` only runs while both are identical.
 """
 import hashlib
 import json
@@ -12,10 +12,11 @@ from importlib import metadata
 import mujoco
 
 from . import sim
-from .robot import ACTIVE, JOINT_HIGH, JOINT_LOW, OBS_LAYOUT, OBS_SIZE, ROBOT
+from .robot import ACTIVE, JOINT_HIGH, JOINT_LOW, OBSERVATION, OBS_SIZE, ROBOT
 
 FOLDER = sim.ROOT / "standard"
-NAME = "Sumo Standard"
+NAME = "Robo-Rumble Standard"
+CANDIDATE = "rc1"
 COVERED = ["sumo/robot.py", "sumo/sim.py", "sumo/match.py", "sumo/entry.py", "sumo/model_worker.py",
            "sumo/sandbox.py", f"robots/{ACTIVE}.json", ROBOT.xml]
 
@@ -33,7 +34,7 @@ def current():
     round_ = lambda x: round(float(x), 6)
     spec = dict(
         robot=dict(
-            name=ROBOT.name, status=ROBOT.status, source=ROBOT.source,
+            name=ROBOT.name, source=ROBOT.source,
             total_mass_kg=round_(m.body_mass[bodies].sum()), motors=ROBOT.motors,
             position_gain_kp=ROBOT.kp, damping_gain_kd=ROBOT.kd,
             body_friction=ROBOT.body_friction,
@@ -52,16 +53,20 @@ def current():
             distance_from_centre_m=ROBOT.start_distance_m,
             positions=[dict(name=n, sideways_m=y, heading_deg=round_(math.degrees(h))) for n, y, h in sim.STARTS],
             random_variation=sim.JITTER, mirrored="both robots get the same start, turned by 180 degrees"),
-        observation=[dict(name=n, size=k, meaning=text) for n, k, text in OBS_LAYOUT],
+        observation=_observation(),
+        observation_noise="none, and no delay: the values are exact, from the moment before your answer is used",
         model=dict(
             input=f"obs: float32 [1, {OBS_SIZE}]", output=f"action: float32 [1, {ROBOT.motors}]",
             action_meaning="target angle of each joint in rad, in motor order; clipped to the joint range",
+            action_example="stand still = " + ", ".join(map(str, ROBOT.stand[:3])) + " for every leg",
             optional_memory=f"state_in / state_out: float32 [1, S], S up to {match.MAX_STATE}; zero at the start of each round",
             runtime=f"ONNX Runtime {metadata.version('onnxruntime')}, processor only, one thread",
-            operators="standard ONNX operators only, no custom operators, no external data files"),
+            opset=f"{match.OPSET[0]} to {match.OPSET[1]}",
+            operators="standard ONNX operators only, no custom operators, no external data files",
+            normalization="put any scaling inside the model; the platform sends and expects plain units"),
         entry=dict(
-            zip_contents="exactly manifest.json and model.onnx",
-            manifest='{"competitor": "...", "robot": "...", "standard": "..."}, each 1 to 40 characters',
+            file="one .onnx file with the weights inside",
+            metadata=f"{match.STANDARD_KEY} = the name of this standard (the export tool writes it)",
             max_model_mb=entry.MAX_MODEL >> 20,
             isolation="no network, no other files, no access to the opponent"),
         limits=dict(
@@ -78,17 +83,26 @@ def current():
     return json.loads(json.dumps(spec))
 
 
+def _observation():
+    out, at = [], 0
+    for name, size, unit, source, usual, meaning in OBSERVATION:
+        out.append(dict(index=str(at) if size == 1 else f"{at}-{at + size - 1}", name=name, unit=unit or "-",
+                        source=source, usual_range=usual, meaning=meaning))
+        at += size
+    return out
+
+
 def digest(spec):
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
 def latest():
-    """(name, frozen spec): the newest declared version, or the draft if there is none yet."""
+    """(name, frozen spec): the newest declared version, or the release candidate if there is none yet."""
     versions = sorted(int(p.stem[1:]) for p in FOLDER.glob("v*.json"))
-    name = f"v{versions[-1]}" if versions else "draft"
+    name = f"v{versions[-1]}" if versions else CANDIDATE
     path = FOLDER / f"{name}.json"
     if not path.exists():
-        raise StandardError("there is no standard yet; write one with: ./play standard draft")
+        raise StandardError("there is no standard yet; write one with: ./play standard update")
     return name, json.loads(path.read_text())
 
 
@@ -104,7 +118,7 @@ def require():
     changed = _differences(frozen, current())
     if changed:
         raise StandardError(f"{NAME} {name} no longer matches the code. Changed: {'; '.join(changed)}. "
-                            "Undo the change, or run ./play standard draft (while it is a draft) "
+                            "Undo the change, or run ./play standard update (while it is a candidate) "
                             "or ./play standard declare (a new version)")
     return dict(name=name, hash=digest(frozen), official=True)
 
@@ -124,10 +138,10 @@ def write(name):
     return name
 
 
-def draft():
+def update():
     if list(FOLDER.glob("v*.json")):
-        raise StandardError("a version has been declared, so the draft is closed; declare the next version")
-    return write("draft")
+        raise StandardError("a version has been declared, so the candidate is closed; declare the next version")
+    return write(CANDIDATE)
 
 
 def declare():
@@ -161,8 +175,13 @@ def sections(spec):
         ("Robot", two, pairs(spec["robot"]) + [("Motor model", spec["motor_model"])]),
         ("Motors, in order", *table(spec["motors"])),
         ("What your model receives (obs), in order", *table(spec["observation"])),
-        ("Your model", two, pairs(spec["model"])),
-        ("Your ZIP file", two, pairs(spec["entry"])),
+        ("About the observation", two, [
+            ("Source", "robot: a real Go2 has this sensor. arena: measured from outside; a real Go2 does not know it"),
+            ("Ring frame", "origin at the ring centre; you always start on the negative x side, whichever side you are on"),
+            ("Body frame", "x ahead, y left, z up, fixed to the body. Heading frame: the same, but kept level"),
+            ("Noise and delay", spec["observation_noise"])]),
+        ("Your model's input and output", two, pairs(spec["model"])),
+        ("Your file", two, pairs(spec["entry"])),
         ("Limits", two, pairs(spec["limits"])),
         ("Ring and physics", two, pairs(spec["environment"])),
         ("Starting positions", *table(spec["starts"]["positions"])),
@@ -173,8 +192,9 @@ def sections(spec):
 
 def markdown(name, spec):
     lines = [f"# {NAME}: {name}", "", "Written by `./play standard`; do not edit by hand.", ""]
-    if name == "draft":
-        lines += ["This is a draft. The robot has not been chosen yet, so do not train a final model on it.", ""]
+    if name == CANDIDATE:
+        lines += ["**This is a release candidate and may still change.** Fine for trying out training; "
+                  "wait for v1 before training your final model.", ""]
     for title, header, rows in sections(spec):
         lines += [f"## {title}", "", f"| {' | '.join(header)} |", "|" + "---|" * len(header),
                   *(f"| {' | '.join(r)} |" for r in rows), ""]

@@ -123,6 +123,10 @@ class Program:
             raise Disturbed(f"another program joined this robot's ROS domain ({self.domain}): {others[0]}. Stop it and start again")
         if n > 1:
             raise Crash(f"it has {n} publishers for {ros.COMMAND_TOPIC}. Create only one")
+        try:
+            self.proc.wait(2)                   # usually it is just crashing: then say why
+        except subprocess.TimeoutExpired:
+            pass
         self.check_alive()
         raise Crash(f"its publisher for {ros.COMMAND_TOPIC} is gone")
 

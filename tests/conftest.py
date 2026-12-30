@@ -7,7 +7,7 @@ import pytest
 def own_domains(monkeypatch):
     """Tests that run at the same time stay out of each other's ROS domains."""
     from sumo import ros
-    first = 20 + 8 * (int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:]) % 10)
+    first = 36 + 8 * (int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:]) % 8)      # 20 to 35 stay free for matches
     monkeypatch.setattr(ros, "DOMAINS", range(first, first + 8, 2))
 
 

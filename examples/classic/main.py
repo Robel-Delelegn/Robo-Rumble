@@ -1,6 +1,7 @@
 """An ordinary ROS 2 node: listens to the robot's topics, answers every /lowstate with one /lowcmd."""
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import PointCloud2
 from unitree_go.msg import LowCmd, LowState
@@ -45,5 +46,5 @@ class Classic(Node):
 rclpy.init()
 try:
     rclpy.spin(Classic())
-except KeyboardInterrupt:
+except (KeyboardInterrupt, ExternalShutdownException):
     pass

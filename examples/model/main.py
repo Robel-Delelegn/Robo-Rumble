@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import onnxruntime
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from unitree_go.msg import LowCmd, LowState
 
@@ -29,5 +30,5 @@ def on_state(state):
 node.create_subscription(LowState, "/lowstate", on_state, 10)
 try:
     rclpy.spin(node)
-except KeyboardInterrupt:
+except (KeyboardInterrupt, ExternalShutdownException):
     pass

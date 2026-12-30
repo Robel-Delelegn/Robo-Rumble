@@ -1,5 +1,6 @@
 """The smallest entry: for every /lowstate, publish one /lowcmd. This one just keeps standing."""
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from unitree_go.msg import LowCmd, LowState
 
@@ -26,5 +27,5 @@ def on_state(state):
 node.create_subscription(LowState, "/lowstate", on_state, 10)
 try:
     rclpy.spin(node)
-except KeyboardInterrupt:                       # the match is over
+except (KeyboardInterrupt, ExternalShutdownException):     # the match is over
     pass

@@ -17,7 +17,8 @@ import gymnasium
 import numpy as np
 
 from . import kit, sim
-from .robot import JOINT_HIGH, JOINT_LOW, OBS_SIZE, ROBOT, ROOT, STAND
+from .robot import ROBOT, ROOT, STAND
+JOINT_HIGH, JOINT_LOW, OBS_SIZE = STAND, STAND, 1
 
 
 class Statue:

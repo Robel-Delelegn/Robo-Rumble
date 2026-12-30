@@ -1,7 +1,7 @@
 """The one place that says which robot is used. Everything else reads ROBOT.
 
-To swap the robot: add robots/<name>.json and its model, then change ACTIVE.
-The Python sparring robots and sumokit are written for the Go2 and would need replacing.
+Motors are in the order of Unitree's SDK2: front right, front left, rear right, rear left,
+and hip, thigh, calf in each leg. To swap the robot: add robots/<name>.json, change ACTIVE.
 """
 import json
 from dataclasses import dataclass
@@ -17,6 +17,7 @@ ACTIVE = "go2"
 @dataclass(frozen=True)
 class Robot:
     name: str
+    version: str
     source: str
     license: str
     xml: str
@@ -24,17 +25,22 @@ class Robot:
     imu_site: str
     joints: list
     actuators: list
-    torque_nm: list
-    speed_rad_s: list
-    kp: float
-    kd: float
+    feet: list
+    torque_drive_nm: list           # most torque in the direction of motion
+    torque_brake_nm: list           # most torque against the direction of motion
+    speed_full_torque_rad_s: list   # up to this speed the full torque is available ...
+    speed_max_rad_s: list           # ... and here none is left
     stand: list
     stand_height_m: float
-    feet: list
     body_friction: float
     start_distance_m: float
+    lidar: dict
+    camera: dict
     tint_materials: list
     sparring: list
+    sparring_kp: float
+    sparring_kd: float
+    sources: dict
 
     @property
     def motors(self):
@@ -47,39 +53,30 @@ _model = mujoco.MjModel.from_xml_path(str(ROOT / ROBOT.xml))
 JOINT_LOW, JOINT_HIGH = np.array([_model.joint(j).range for j in ROBOT.joints]).T.copy()
 del _model
 
-N = ROBOT.motors
-ON_BOARD, ARENA = "robot", "arena"
-# Everything a model is told, in order: (name, size, unit, source, usual range, meaning).
-# "robot": the real robot has this sensor. "arena": measured from outside, like a camera
-# system above the ring would; a real Go2 does not know it by itself.
-# Ring frame: origin at the ring centre, and YOU always start on the negative x side.
-# Body frame: x ahead, y left, z up, fixed to your body. Heading frame: the same, but level.
-OBSERVATION = [
-    ("joint_pos", N, "rad", ON_BOARD, "joint range", "angle of each joint, in motor order"),
-    ("joint_vel", N, "rad/s", ON_BOARD, "+-30", "speed of each joint, in motor order"),
-    ("gyro", 3, "rad/s", ON_BOARD, "+-10", "IMU: turning speed, body frame"),
-    ("accel", 3, "m/s^2", ON_BOARD, "+-50, short peaks above", "IMU: accelerometer, body frame; about (0, 0, 9.8) when standing"),
-    ("gravity", 3, "", ON_BOARD, "-1 to 1", "IMU: direction of down, body frame; (0, 0, -1) when level"),
-    ("last_action", N, "rad", ON_BOARD, "joint range", "your previous answer as it was applied; the standing pose at the start"),
-    ("lin_vel", 3, "m/s", ARENA, "+-3", "your velocity, body frame"),
-    ("pos", 3, "m", ARENA, "x, y: +-1.5; z: 0 to 0.4", "your body centre, ring frame; z is the height above the ring"),
-    ("yaw", 1, "rad", ARENA, "-pi to pi", "your heading, ring frame"),
-    ("ring_radius", 1, "m", ARENA, "1.5 down to 0", "current size of the legal ring"),
-    ("opp_rel", 2, "m", ARENA, "+-3", "opponent's position seen from you: ahead, left (heading frame)"),
-    ("opp_vel", 2, "m/s", ARENA, "+-3", "opponent's velocity over the ground: ahead, left (your heading frame)"),
-    ("opp_height", 1, "m", ARENA, "0 to 0.4", "opponent's body centre above the ring"),
-    ("opp_yaw", 1, "rad", ARENA, "-pi to pi", "opponent's heading minus yours; pi = facing you"),
-    ("opp_up", 1, "", ARENA, "-1 to 1", "1 = opponent upright, 0 = on its side, -1 = on its back"),
-    ("time", 1, "s", ARENA, "0 to 50", "time since the round started"),
-]
-OBS_SIZE = sum(o[1] for o in OBSERVATION)
+# The motor command, one row per motor, as in Unitree's MotorCmd message.
+COMMAND = ("q", "dq", "tau", "kp", "kd")
+STOP_Q, STOP_DQ = 2.146e9, 16000.0      # Unitree's values for "no position target" and "no speed target"
+# Beyond these the torque limit decides anyway; they keep the arithmetic finite.
+LARGEST = np.array([100.0, 1000.0, 1000.0, 1000.0, 50.0])
 
 
-def obs_slice(name):
-    """Where an observation sits in the vector, for example obs[..., obs_slice("pos")]."""
-    at = 0
-    for o in OBSERVATION:
-        if o[0] == name:
-            return slice(at, at + o[1])
-        at += o[1]
-    raise KeyError(name)
+def command(q, kp, kd, dq=0.0, tau=0.0):
+    """Motor command [motors, 5] from target angles; other values may be one number for all."""
+    return np.stack(np.broadcast_arrays(np.asarray(q, np.float32), *(np.float32(x) for x in (dq, tau, kp, kd))), -1)
+
+
+def clean_command(raw):
+    """The command as the motors use it, or None if it is unusable (wrong size, not finite)."""
+    a = np.asarray(raw, np.float32)
+    if a.shape != (ROBOT.motors, len(COMMAND)) or not np.isfinite(a).all():
+        return None
+    a = a.copy()
+    a[a[:, 0] >= STOP_Q, 3] = 0          # no position target: no stiffness
+    a[a[:, 1] >= STOP_DQ, 4] = 0         # no speed target: no damping
+    low = -LARGEST
+    low[3:] = 0
+    return np.clip(a, low, LARGEST).astype(np.float32)
+
+
+# Standing still with the gains of Unitree's SDK2 stand example; used until a first valid command.
+HOLD = command(STAND, 60.0, 5.0)

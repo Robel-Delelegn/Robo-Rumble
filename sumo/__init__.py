@@ -1,1 +1,3 @@
-"""Robot sumo: two simulated Unitree Go2 robots try to push each other out of a ring."""
+import os
+
+os.environ.setdefault("MUJOCO_GL", "egl")      # draw the camera pictures without a window

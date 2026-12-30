@@ -1,23 +1,52 @@
 {
  "name": "Unitree Go2",
+ "version": "Go2 EDU: the only version with foot force sensors and with full low-level access for your own programs",
  "source": "MuJoCo Menagerie, folder unitree_go2, commit 0b8773ab17a2472e819ac366cd9f73d4df352435",
  "license": "BSD-3-Clause, see assets/unitree_go2/LICENSE",
  "xml": "assets/unitree_go2/go2.xml",
  "base": "base",
  "imu_site": "imu",
- "joints": ["FL_hip_joint", "FL_thigh_joint", "FL_calf_joint", "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
-            "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint", "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint"],
- "actuators": ["FL_hip", "FL_thigh", "FL_calf", "FR_hip", "FR_thigh", "FR_calf",
-               "RL_hip", "RL_thigh", "RL_calf", "RR_hip", "RR_thigh", "RR_calf"],
- "torque_nm": [23.7, 23.7, 45.43, 23.7, 23.7, 45.43, 23.7, 23.7, 45.43, 23.7, 23.7, 45.43],
- "speed_rad_s": [30.1, 30.1, 15.7, 30.1, 30.1, 15.7, 30.1, 30.1, 15.7, 30.1, 30.1, 15.7],
- "kp": 150.0,
- "kd": 1.5,
+ "joints": ["FR_hip_joint", "FR_thigh_joint", "FR_calf_joint", "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint", "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint", "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint"],
+ "actuators": ["FR_hip", "FR_thigh", "FR_calf", "FL_hip", "FL_thigh", "FL_calf", "RR_hip", "RR_thigh", "RR_calf", "RL_hip", "RL_thigh", "RL_calf"],
+ "feet": ["FR", "FL", "RR", "RL"],
+ "torque_drive_nm": [20.2, 20.2, 38.7, 20.2, 20.2, 38.7, 20.2, 20.2, 38.7, 20.2, 20.2, 38.7],
+ "torque_brake_nm": [23.4, 23.4, 44.9, 23.4, 23.4, 44.9, 23.4, 23.4, 44.9, 23.4, 23.4, 44.9],
+ "speed_full_torque_rad_s": [13.5, 13.5, 7.0, 13.5, 13.5, 7.0, 13.5, 13.5, 7.0, 13.5, 13.5, 7.0],
+ "speed_max_rad_s": [30.0, 30.0, 15.7, 30.0, 30.0, 15.7, 30.0, 30.0, 15.7, 30.0, 30.0, 15.7],
  "stand": [0.0, 0.9, -1.8, 0.0, 0.9, -1.8, 0.0, 0.9, -1.8, 0.0, 0.9, -1.8],
  "stand_height_m": 0.29,
- "feet": ["FL", "FR", "RL", "RR"],
  "body_friction": 0.5,
  "start_distance_m": 0.85,
+ "lidar": {
+  "model": "Unitree L2",
+  "position": [0.28945, 0.0, -0.046825],
+  "pitch_rad": 2.8782,
+  "points_per_s": 64000,
+  "points_per_message": 4156,
+  "turns_per_s": 5.55,
+  "sweeps_per_s": 216.0,
+  "view_deg": [360, 90],
+  "range_m": [0.05, 30.0]
+ },
+ "camera": {
+  "position": [0.32715, -3e-05, 0.04297],
+  "width_view_deg": 120.0,
+  "rate_hz": 15.0,
+  "sizes": {
+   "720p": [1280, 720],
+   "360p": [640, 360],
+   "180p": [320, 180]
+  }
+ },
  "tint_materials": ["gray"],
- "sparring": ["bulldozer", "flanker", "anchor", "shovel"]
+ "sparring": ["bulldozer", "flanker", "anchor", "shovel"],
+ "sparring_kp": 150.0,
+ "sparring_kd": 1.5,
+ "sources": {
+  "motors": "Torque and speed curve: Go2HV in Unitree's unitree_rl_lab (unitree_actuators.py). Calf values: the same motor times the knee linkage ratio 45.43/23.7 from Unitree's URDF",
+  "order": "Unitree SDK2: FR, FL, RR, RL; hip, thigh, calf (unitree_legged_const.py)",
+  "lidar": "Mounting: radar_joint in Unitree's go2_description.urdf. Rates, range, view, accuracy: unitree.com/L2. Points per message and 15.4 messages/s: one real Go2 recording quoted by the project NickGhignatti/unitree-go2-simulator; fits 64000 points/s",
+  "camera": "Mounting: front_camera_joint in the URDF. 1280x720 and 120 degrees: Unitree Go2 brochure. Sizes: Go2FrontVideoData message. The rate and that 120 degrees is the width are assumptions",
+  "noise": "Joint angle, joint speed, gyroscope, tilt: unitree_rl_lab, Go2 velocity task. Lidar: accuracy on unitree.com/L2. Everything else is an assumption"
+ }
 }

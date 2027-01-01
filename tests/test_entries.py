@@ -4,8 +4,8 @@ import zipfile
 import pytest
 
 from helpers import EXAMPLES, YAML, make
-from sumo import entry, standard
-from sumo.entry import EntryError, labels, load_entry, pack, read_yaml
+from engine import entry, standard
+from engine.entry import EntryError, labels, load_entry, pack, read_yaml
 
 GOOD = YAML.format(name="Shovel")
 

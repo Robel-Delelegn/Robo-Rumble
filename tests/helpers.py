@@ -1,6 +1,6 @@
-from sumo import sim
+from sumo.robot import CHALLENGE
 
-EXAMPLES = sim.ROOT / "examples"
+EXAMPLES = CHALLENGE / "examples"
 YAML = "standard: rc2\nrobot_name: {name}\ncompetitor: Player A\nprogram: main.py\n"
 # A minimal ROS 2 entry. {act} runs for every /lowstate and may change the command c; {extra} runs at the start.
 NODE = '''

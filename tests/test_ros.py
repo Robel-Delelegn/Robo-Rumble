@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 
 from helpers import EXAMPLES, make, node, quiet
-from sumo import match, ros, sim
-from sumo.entry import labels, load_entry
+from engine import match, ros
+from sumo import sim
+from engine.entry import labels, load_entry
 from sumo.sensors import Eyes, Sensors
 
 CLASSIC = EXAMPLES / "classic"
@@ -170,8 +171,8 @@ def test_robots_cannot_hear_each_other_and_the_wifi_is_not_used():
             assert link.look() == () and link.node.count_publishers("/lowstate") == 1
     finally:
         a.close(), b.close(), domains.close(), second.close()
-    text = (sim.ROOT / "ros/cyclonedds.xml").read_text()
-    assert 'name="lo"' in text and "<AllowMulticast>false" in text and "ros/cyclonedds.xml" in os.environ["CYCLONEDDS_URI"]
+    text = (sim.ROOT / "engine/ros2/cyclonedds.xml").read_text()
+    assert 'name="lo"' in text and "<AllowMulticast>false" in text and "engine/ros2/cyclonedds.xml" in os.environ["CYCLONEDDS_URI"]
 
 
 @pytest.mark.parametrize("name", ["starter", "model", "classic"])

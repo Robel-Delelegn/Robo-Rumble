@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from sumo import kit, match, sim
+from engine import match
+from sumo import kit, sim
 from sumo.env import SumoEnv, VecSumo
 from sumo.robot import COMMAND, HOLD, JOINT_HIGH, JOINT_LOW, LARGEST, ROBOT, STAND, clean_command, command
 
@@ -138,14 +139,14 @@ def test_all_five_rounds_then_sudden_death(scores, more):
 
 
 def test_the_written_standard_is_up_to_date():
-    from sumo import standard
+    from engine import standard
     name, frozen = standard.latest()
     assert standard.require()["name"] == name
     assert (standard.FOLDER / f"{name}.md").read_text() == standard.markdown(name, frozen)
 
 
 def test_changed_code_stops_official_matches(monkeypatch):
-    from sumo import standard
+    from engine import standard
     changed = json.loads(json.dumps(standard.current()))
     changed["environment"]["ring_radius_m"] = 9
     monkeypatch.setattr(standard, "current", lambda: changed)

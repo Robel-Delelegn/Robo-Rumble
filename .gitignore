@@ -18,12 +18,12 @@ data/
 # trained models: your fighter is secret until the match
 *.onnx
 # except this one: it was never trained and only shows how to load a file
-!examples/model/model.onnx
+!challenges/01-robot-sumo/examples/model/model.onnx
 *.pt
 *.pth
 runs/
 # ROS 2 build results
-ros/build/
-ros/install/
-ros/log/
-examples/cpp/robot
+engine/ros2/build/
+engine/ros2/install/
+engine/ros2/log/
+challenges/*/examples/cpp/robot

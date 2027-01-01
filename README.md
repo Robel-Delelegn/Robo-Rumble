@@ -1,63 +1,42 @@
 # Robo-Rumble
 
-> **Draft, not locked: don't train for the competition yet.** Try everything out, but anything may still
-> change until version 1 is announced here. The current draft is called `rc2`.
+Robot competitions in simulation. Everyone gets the same robot, the same arena and the same sensors. What differs is the
+program that controls the robot, and you write that program as an ordinary **ROS 2** node: a trained model, classical control or a mix.
 
-Robot sumo in simulation. Two Unitree Go2 robots stand on a round ring, and each tries to push the other
-one off. The robots are the same. What differs is the program that controls them, and you write that program.
+## Challenges
 
-Your program is an ordinary **ROS 2** node. It subscribes to the topics a real Go2 has (motors, IMU, foot
-force, lidar, camera) and publishes motor commands. How it decides is up to you: a trained model, classical
-control or a mix. It only gets what the robot's own sensors measure, never the opponent's position.
+| Challenge | Game | Robot | Status |
+|---|---|---|---|
+| [01 Robot sumo](challenges/01-robot-sumo/README.md) | Push the other robot off the ring | Unitree Go2 | **Draft `rc2`, not locked** |
 
-## From download to match day
+Start with the challenge's own page. It says how to download only that challenge, what your program receives and sends, and how to win.
 
-You need Ubuntu 24.04 with ROS 2 Jazzy ([how to install it](docs/6-setup.md)).
-
-1. **Get it ready, once:**
-   ```bash
-   git clone https://github.com/Robel-Delelegn/Robo-Rumble.git && cd Robo-Rumble && ./setup.sh
-   ```
-2. **Copy the starter** and write your control into `my_robot/main.py`. Put your names into `my_robot/robot.yaml`:
-   ```bash
-   cp -r examples/starter my_robot
-   ```
-3. **Try it** against an example:
-   ```bash
-   ./play fight my_robot examples/classic
-   ```
-4. **Pack it.** This checks your entry and writes the ZIP:
-   ```bash
-   ./play pack my_robot
-   ```
-5. **Send the ZIP** to the person who runs the match. In WhatsApp, send it **as a document**.
-
-On match day, that person runs `./play fight player_a.zip player_b.zip`. The first ZIP drives robot 1, the second robot 2. The window shows
-who is connected to which robot, and then Start.
-
-## What your program does
-
-```
-/lowstate, lidar, camera  ->  your program  ->  /lowcmd
-```
-
-It subscribes to the sensors it wants and publishes one motor command for every `/lowstate`. That is all.
-[The starter](examples/starter/main.py) does it in about 30 lines. You never choose a robot, a side or a ROS domain: the same program works on both sides.
-
-## The guide
+## For every challenge
 
 | Page | What it answers |
 |---|---|
-| [1. The robot](docs/1-robot.md) | Motors, their order and limits, where the sensors sit |
-| [2. Topics](docs/2-topics.md) | Every input and output: message, fields, units, rate, what is not simulated |
-| [3. Arena and rules](docs/3-rules.md) | The ring, the rounds, how a match is won, what is not allowed |
-| [4. How a match is computed](docs/4-match.md) | Steps, time limits, seeds, recordings, checking a result again |
-| [5. What to submit](docs/5-entry.md) | The folder, `robot.yaml`, allowed packages, packing and checking |
-| [6. Install, train, test](docs/6-setup.md) | From a clean Ubuntu to a tested robot; the examples explained; training your own model |
-| [7. Differences to a real Go2](docs/7-differences.md) | What is simplified or assumed, and what is untested |
-| [Change log](CHANGELOG.md) | What changed between versions |
+| [How to enter](docs/how-to-enter.md) | From download to match day |
+| [Install and test](docs/setup.md) | From a clean Ubuntu 24.04 to a tested robot |
+| [What to submit](docs/submit.md) | The folder, `robot.yaml`, allowed packages, packing and checking |
+| [Fair play](docs/fair-play.md) | What is not allowed |
+| [Winners](docs/winners.md) | How winning entries are published |
 
-All exact numbers are in [the standard, rc2](standard/rc2.md). It is written by the code itself.
+## What is in this repository
 
-**Only run entries from people you trust.** An entry is a normal program with the rights of whoever runs the
-match. Nothing isolates it.
+```
+docs/                      rules that hold for every challenge
+engine/                    runs matches: starts the programs, ROS 2, window, recordings
+challenges/
+  01-robot-sumo/
+    README.md              the game, and how to get only this challenge
+    rules.md               arena, rounds, how to win
+    interface.md           the robot's topics, in and out
+    robot/                 the robot: model, motors, sensor positions
+    environment/           the simulation, also for training
+    examples/              small entries to start from
+    standard/              all exact numbers, written by the code
+    winners/               the best entries
+  template/                outline for the next challenge
+```
+
+**Only run entries from people you trust.** An entry is a normal program with the rights of whoever runs the match. Nothing isolates it.

@@ -22,7 +22,7 @@ echo "Building Unitree's ROS 2 messages ..."
   unset PYTHONPATH AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH LD_LIBRARY_PATH
   export PATH=/usr/bin:/bin
   . /opt/ros/jazzy/setup.sh
-  cd ros
+  cd engine/ros2
   colcon --log-base build/log build --event-handlers console_direct- --cmake-args -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
 )
-echo "Ready. Try: ./play check examples/classic"
+echo "Ready. Try: ./play check challenges/01-robot-sumo/examples/classic"

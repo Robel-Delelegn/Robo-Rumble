@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from helpers import EXAMPLES, make, node, quiet
-from sumo import match, ros, sim
+from engine import match, ros
+from sumo import sim
 from sumo.robot import HOLD
 from sumo.sensors import Sensors
 

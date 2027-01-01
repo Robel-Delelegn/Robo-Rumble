@@ -5,6 +5,6 @@ if [ ! -x "$here/.venv/bin/python" ]; then
   echo "Run ./setup.sh once first." >&2
   exit 1
 fi
-. "$here/ros/env.sh"
-export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
-exec "$here/.venv/bin/python" -m sumo "$@"
+. "$here/engine/ros2/env.sh"
+export PYTHONPATH="$here:$here/challenges/01-robot-sumo/environment${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/.venv/bin/python" -m engine "$@"

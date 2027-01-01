@@ -5,6 +5,7 @@ __pycache__/
 MUJOCO_LOG.TXT
 # results, submissions and accounts: never publish these
 matches/
+entries_in/
 data/
 *.sumo
 *.mp4

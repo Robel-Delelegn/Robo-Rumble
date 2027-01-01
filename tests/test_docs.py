@@ -8,7 +8,7 @@ from sumo import sim
 from sumo.robot import CHALLENGE, HOLD, LARGEST, ROBOT
 from sumo.sensors import CAMERA, POINTS, SCAN, SENSORS
 
-PAGES = [p for p in (sim.ROOT / "README.md", *(sim.ROOT / "docs").glob("*.md"), *CHALLENGE.glob("*.md"), CHALLENGE / "robot/README.md",
+PAGES = [p for p in (sim.ROOT / "README.md", sim.ROOT / "CONTRIBUTING.md", sim.ROOT / "THIRD_PARTY.md", *(sim.ROOT / "docs").glob("*.md"), *CHALLENGE.glob("*.md"), CHALLENGE / "robot/README.md",
                      CHALLENGE / "winners/README.md", sim.ROOT / "challenges/template/README.md") if p.exists()]
 DOCS = {p.relative_to(sim.ROOT).as_posix().replace("challenges/01-robot-sumo/", ""): p.read_text() for p in PAGES
         if p != CHALLENGE / "README.md"}

@@ -7,7 +7,7 @@
 5. **Pack it:** `./play pack my_robot` checks your entry and writes the ZIP.
 6. **Send the ZIP** to the person who runs the match. In WhatsApp, send it **as a document**.
 
-On match day, that person runs `./play fight player_a.zip player_b.zip`. The first ZIP drives robot 1, the second robot 2. The window shows
+On [match day](match-day.md), that person runs `./play fight player_a.zip player_b.zip`. The first ZIP drives robot 1, the second robot 2. The window shows
 who is connected to which robot, and then Start.
 
 You never choose a robot, a side or a ROS domain: the same program works as either robot.

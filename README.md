@@ -18,6 +18,7 @@ Start with the challenge's own page. It says how to download only that challenge
 | [How to enter](docs/how-to-enter.md) | From download to match day |
 | [Install and test](docs/setup.md) | From a clean Ubuntu 24.04 to a tested robot |
 | [What to submit](docs/submit.md) | The folder, `robot.yaml`, allowed packages, packing and checking |
+| [Match day](docs/match-day.md) | How to run a match, watch it again and make a video |
 | [Fair play](docs/fair-play.md) | What is not allowed |
 | [Winners](docs/winners.md) | How winning entries are published |
 
@@ -40,3 +41,9 @@ challenges/
 ```
 
 **Only run entries from people you trust.** An entry is a normal program with the rights of whoever runs the match. Nothing isolates it.
+
+## Build on it
+
+Robo-Rumble is open source. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code, the tests and how to add a challenge.
+
+Our own code and pages are under the [MIT license](LICENSE). The robot model, Unitree's messages, three.js and the font keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

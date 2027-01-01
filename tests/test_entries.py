@@ -11,7 +11,7 @@ GOOD = YAML.format(name="Shovel")
 
 
 def load(source, tmp_path):
-    return load_entry(source, tmp_path / "loaded", standard.latest()[0])
+    return load_entry(source, tmp_path / "loaded", standard.accepted())
 
 
 def test_a_folder_and_its_zip_are_the_same_entry(tmp_path):
@@ -95,9 +95,13 @@ def test_missing_parts_and_other_versions_are_named(tmp_path):
     (tmp_path / "empty").mkdir()
     for source, message in ((tmp_path / "none", "no such file"), (tmp_path / "empty", "no robot.yaml"),
                             (make(tmp_path / "p", yaml=GOOD.replace("main.py", "x.py")), "that file is missing"),
-                            (make(tmp_path / "v", yaml=GOOD.replace("rc2", "rc1")), "made for standard 'rc1'")):
+                            (make(tmp_path / "v", yaml=GOOD.replace("v1", "rc1")), "made for standard 'rc1'")):
         with pytest.raises(EntryError, match=message):
-            load_entry(source, tmp_path / f"out_{source.name}", "rc2")
+            load_entry(source, tmp_path / f"out_{source.name}", standard.accepted())
+
+
+def test_entries_made_for_rc2_still_fit(tmp_path):
+    assert load(make(tmp_path / "old", yaml=GOOD.replace("v1", "rc2")), tmp_path).name == "Shovel"
 
 
 def test_same_names_and_colours_can_be_told_apart(tmp_path):

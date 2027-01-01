@@ -29,8 +29,8 @@ The tests take about a minute. `./play test -k docs` runs only those with "docs"
 
 1. Fork the repository and make a branch.
 2. Keep it small, and add a test if something can break.
-3. Changes to the physics, sensors, topics, rules or entry format change the **standard**. Write down why, add a line to the challenge's
-   [change log](challenges/01-robot-sumo/CHANGELOG.md), and run `./play standard update`. Otherwise matches refuse to start.
+3. Changes to the physics, sensors, topics, rules or entry format change the **standard**, and need a [new version](docs/versions.md). Discuss them in an issue first. Then add a line to the challenge's
+   [change log](challenges/01-robot-sumo/CHANGELOG.md), and run `./play standard declare`. Otherwise matches refuse to start. This also holds for any other edit to the files that `engine/standard.py` lists.
 4. Run the tests and open a pull request.
 
 Never commit entries, trained models or recordings. Git ignores the usual files. [Winners](docs/winners.md) are the exception.

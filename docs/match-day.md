@@ -1,6 +1,7 @@
 # Match day
 
 How to run a match once you have both entries. The first time on a computer, [install it](setup.md).
+The computer that runs the match should have the [latest version](versions.md): `git pull`, then `./setup.sh`.
 
 **An entry is a normal program with your rights. Only run entries from people you trust.**
 

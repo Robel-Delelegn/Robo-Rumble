@@ -270,7 +270,7 @@ def play_match(sources, seed=0, log_dir=None, say=print, on_round=None, before=N
     domains = ros.Domains()
     with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
         tmp = Path(tmp)
-        entries = [load_entry(s, tmp / f"entry{k}", standard.latest()[0]) for k, s in enumerate(sources)]
+        entries = [load_entry(s, tmp / f"entry{k}", standard.accepted()) for k, s in enumerate(sources)]
         shown = labels(*entries)
         log_dir = Path(log_dir or tmp)
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -390,7 +390,7 @@ def inspect(source, log_path=None):
     domains, notes, program = ros.Domains(), [], None
     with tempfile.TemporaryDirectory(prefix="robo_rumble_") as tmp:
         tmp = Path(tmp)
-        entry = load_entry(source, tmp / "entry", standard.latest()[0])
+        entry = load_entry(source, tmp / "entry", standard.accepted())
         (tmp / "home").mkdir()
         try:
             program = Program(entry, domains.pair[0], log_path or tmp / "log.txt", tmp / "home")

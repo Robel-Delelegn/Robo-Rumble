@@ -7,7 +7,7 @@ program that controls the robot, and you write that program as an ordinary **ROS
 
 | Challenge | Game | Robot | Status |
 |---|---|---|---|
-| [01 Robot sumo](challenges/01-robot-sumo/README.md) | Push the other robot off the ring | Unitree Go2 | **Draft `rc2`, not locked** |
+| [01 Robot sumo](challenges/01-robot-sumo/README.md) | Push the other robot off the ring | Unitree Go2 | **Open**, version 1 |
 
 Start with the challenge's own page. It says how to download only that challenge, what your program receives and sends, and how to win.
 
@@ -20,6 +20,7 @@ Start with the challenge's own page. It says how to download only that challenge
 | [What to submit](docs/submit.md) | The folder, `robot.yaml`, allowed packages, packing and checking |
 | [Match day](docs/match-day.md) | How to run a match, watch it again and make a video |
 | [Fair play](docs/fair-play.md) | What is not allowed |
+| [Versions](docs/versions.md) | What is fixed, and how changes are made |
 | [Winners](docs/winners.md) | How winning entries are published |
 
 ## What is in this repository

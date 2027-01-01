@@ -1,4 +1,4 @@
-standard: rc2
+standard: v1
 robot_name: Model
 competitor: Example
 program: main.py

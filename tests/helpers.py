@@ -1,7 +1,7 @@
 from sumo.robot import CHALLENGE
 
 EXAMPLES = CHALLENGE / "examples"
-YAML = "standard: rc2\nrobot_name: {name}\ncompetitor: Player A\nprogram: main.py\n"
+YAML = "standard: v1\nrobot_name: {name}\ncompetitor: Player A\nprogram: main.py\n"
 # A minimal ROS 2 entry. {act} runs for every /lowstate and may change the command c; {extra} runs at the start.
 NODE = '''
 import os, sys, time, rclpy

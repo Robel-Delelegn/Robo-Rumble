@@ -17,7 +17,7 @@ Twelve motors, in the order of Unitree's SDK. The same order is used in `/lowsta
 - Hip and thigh motors give 20.2 Nm in the direction they move and 23.4 Nm against it; calf motors 38.7 and 44.9 Nm.
 - The full torque is available up to 13.5 rad/s (calf 7.0). From there it falls evenly to zero at 30.0 rad/s (calf 15.7).
 
-Joint limits are in [the standard](../standard/rc2.md#motors-in-order).
+Joint limits are in [the standard](../standard/v1.md#motors-in-order).
 
 ## Where the sensors sit
 

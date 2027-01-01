@@ -131,7 +131,7 @@ def cmd_video(args):
 def cmd_standard(args):
     from . import standard
     if args.action != "check":
-        print("wrote", standard.update() if args.action == "update" else standard.declare())
+        print("wrote", standard.declare())
     print(f"{standard.NAME} {standard.require()['name']} matches the code.")
 
 
@@ -163,7 +163,7 @@ def main():
     c.add_argument("replays", nargs="+")
     c = sub.add_parser("standard")                                # for whoever changes the platform
     c.set_defaults(fn=cmd_standard)
-    c.add_argument("action", nargs="?", choices=["check", "update", "declare"], default="check")
+    c.add_argument("action", nargs="?", choices=["check", "declare"], default="check")
     if sys.argv[1:2] == ["test"]:
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"      # ROS 2 brings plugins that need more packages
         import pytest

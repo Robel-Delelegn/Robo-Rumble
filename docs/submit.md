@@ -15,7 +15,7 @@ Your program starts inside its own folder. Load your files from there:
 ## robot.yaml
 
 ```yaml
-standard: rc2                 # required: the version you built for
+standard: v1                  # required: the version you built for
 robot_name: Shovel            # required: shown in the match, up to 24 characters
 competitor: Player A          # required: your name or nickname, up to 32 characters
 program: main.py              # required: the file to start
@@ -24,6 +24,7 @@ color: "#e07b00"              # optional: colour of your robot; the quotes are n
 description: "Stays low."     # optional, up to 200 characters
 ```
 
+- `standard: rc2`, the earlier name of v1, is accepted too.
 - Only these fields, one `field: value` per line. Letters of any alphabet are fine.
 - A `.py` program is started with the platform's Python. Any other file is run directly and must be executable, for example a compiled C++ node.
   See [examples/cpp](../challenges/01-robot-sumo/examples/cpp): `build.sh` in that folder builds it, and it has played full matches. Build on Ubuntu 24.04 with ROS 2 Jazzy, and

@@ -173,7 +173,7 @@ def _copy(source, folder):
 
 
 def load_entry(source, workdir, standard=None):
-    """Copy or unpack an entry into workdir and check it. standard: the version it must be made for."""
+    """Copy or unpack an entry into workdir and check it. standard: the versions it may be made for, the current one first."""
     source, folder = Path(source).expanduser(), Path(workdir)
     try:
         if not source.exists():
@@ -189,8 +189,8 @@ def load_entry(source, workdir, standard=None):
             raise EntryError(f"{YAML} names the program {fields['program']!r}, but that file is missing")
         if not fields["program"].endswith(".py") and not (folder / fields["program"]).stat().st_mode & 0o100:
             raise EntryError(f"{fields['program']} is not marked as a program (chmod +x)")
-        if standard and fields["standard"] != standard:
-            raise EntryError(f"made for standard {fields['standard']!r}, but this is {standard!r}. "
+        if standard and fields["standard"] not in standard:
+            raise EntryError(f"made for standard {fields['standard']!r}, but this is {standard[0]!r}. "
                              f"Test it with this version, then change {YAML}")
     except EntryError as e:
         raise EntryError(f"{source}: {e}") from None

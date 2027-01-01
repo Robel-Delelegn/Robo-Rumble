@@ -1,7 +1,7 @@
 """The published standard: robot, ring, limits and rules as one frozen, hashed document.
 
 current() collects everything from the running code. standard/<name>.json is the frozen
-copy: the release candidate until v1 is declared. `./play fight` only runs while both are identical.
+copy, which never changes. `./play fight` only runs while both are identical. A change needs a new version.
 """
 import hashlib
 import json
@@ -16,7 +16,7 @@ from sumo.sensors import SENSORS
 
 FOLDER = CHALLENGE / "standard"
 NAME = "Robo-Rumble Standard"
-CANDIDATE = "rc2"
+SAME = dict(v1=["rc2"])      # earlier names of a version: nothing but the name changed, so their entries fit
 GAME = CHALLENGE.relative_to(sim.ROOT).as_posix()
 COVERED = [*(f"{GAME}/environment/sumo/{n}.py" for n in ("robot", "sim", "sensors")), "engine/ros.py", "engine/match.py", "engine/entry.py",
            "engine/ros2/cyclonedds.xml", "engine/ros2/env.sh", f"{GAME}/robot/{ACTIVE}.json", f"{GAME}/{ROBOT.xml}"]
@@ -109,13 +109,18 @@ def digest(spec):
 
 
 def latest():
-    """(name, frozen spec): the newest declared version, or the release candidate if there is none yet."""
+    """(name, frozen spec) of the newest version."""
     versions = sorted(int(p.stem[1:]) for p in FOLDER.glob("v*.json"))
-    name = f"v{versions[-1]}" if versions else CANDIDATE
-    path = FOLDER / f"{name}.json"
-    if not path.exists():
-        raise StandardError("there is no standard yet; write one with: ./play standard update")
-    return name, json.loads(path.read_text())
+    if not versions:
+        raise StandardError("there is no standard yet; write one with: ./play standard declare")
+    name = f"v{versions[-1]}"
+    return name, json.loads((FOLDER / f"{name}.json").read_text())
+
+
+def accepted():
+    """What an entry may name in robot.yaml: the newest version, or an earlier name of the same version."""
+    name = latest()[0]
+    return [name, *SAME.get(name, [])]
 
 
 def _differences(a, b, path=""):
@@ -130,8 +135,7 @@ def require():
     changed = _differences(frozen, current())
     if changed:
         raise StandardError(f"{NAME} {name} no longer matches the code. Changed: {'; '.join(changed)}. "
-                            "Undo the change, or run ./play standard update (while it is a candidate) "
-                            "or ./play standard declare (a new version)")
+                            "Undo the change, or make it a new version with ./play standard declare")
     return dict(name=name, hash=digest(frozen), official=True)
 
 
@@ -148,12 +152,6 @@ def write(name):
     (FOLDER / f"{name}.json").write_text(json.dumps(current(), indent=1) + "\n")
     (FOLDER / f"{name}.md").write_text(markdown(name, current()))
     return name
-
-
-def update():
-    if list(FOLDER.glob("v*.json")):
-        raise StandardError("a version has been declared, so the candidate is closed; declare the next version")
-    return write(CANDIDATE)
 
 
 def declare():
@@ -205,9 +203,6 @@ def sections(spec):
 
 def markdown(name, spec):
     lines = [f"# {NAME}: {name}", "", "Written by `./play standard`; do not edit by hand.", ""]
-    if name == CANDIDATE:
-        lines += ["**Draft, not locked: do not train for the competition yet.** Fine for trying things out; "
-                  "anything may still change until version 1.", ""]
     for title, header, rows in sections(spec):
         lines += [f"## {title}", "", f"| {' | '.join(header)} |", "|" + "---|" * len(header),
                   *(f"| {' | '.join(r)} |" for r in rows), ""]

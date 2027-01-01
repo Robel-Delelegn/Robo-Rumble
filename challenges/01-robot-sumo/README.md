@@ -1,7 +1,6 @@
 # Challenge 01: Robot sumo
 
-> **Draft, not locked: don't train for the competition yet.** Try everything out, but anything may still
-> change until version 1 is announced here. The current draft is called `rc2`.
+**Version 1.** The robot, the arena, the topics and the rules are fixed. If something has to change later, it gets a [new version number](../../docs/versions.md).
 
 Robot sumo in simulation. Two Unitree Go2 robots stand on a round ring, and each tries to push the other
 one off. The robots are the same. What differs is the program that controls them, and you write that program.
@@ -61,7 +60,7 @@ It subscribes to the sensors it wants and publishes one motor command for every 
 | [The robot](robot/README.md) | Motors, their order and limits, where the sensors sit |
 | [How a match is computed](match.md) | Steps, time limits, seeds, recordings, checking a result again |
 | [Differences to a real Go2](differences.md) | What is simplified or assumed, and what is untested |
-| [The standard, rc2](standard/rc2.md) | All exact numbers, written by the code itself |
+| [The standard, v1](standard/v1.md) | All exact numbers, written by the code itself |
 | [Winners](winners/README.md) | The best entries so far |
 | [Change log](CHANGELOG.md) | What changed between versions |
 
